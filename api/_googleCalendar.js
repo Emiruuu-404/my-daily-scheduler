@@ -163,9 +163,21 @@ export async function createCalendarEvent(
   });
 }
 
+function firstMatchingDateStr(phNow, daysOfWeek) {
+  if (!Array.isArray(daysOfWeek) || daysOfWeek.length === 0) return phNow.dateStr;
+  for (let add = 0; add < 7; add++) {
+    const dow = (phNow.dayOfWeek + add) % 7;
+    if (daysOfWeek.includes(dow)) {
+      const dt = new Date(Date.UTC(phNow.year, phNow.month - 1, phNow.day + add));
+      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+    }
+  }
+  return phNow.dateStr;
+}
+
 /**
  * Idempotently syncs all default fixed daily/weekly schedules + upcoming 12 Monthsaries/Anniversary
- * (including 1-day-before reminders) into Google Calendar.
+ * (including 2-day Monthsary & whole-week Anniversary advance reminders) into Google Calendar.
  */
 export async function syncFixedSchedulesToCalendar() {
   const token = await getGoogleAccessToken();
@@ -186,10 +198,15 @@ export async function syncFixedSchedulesToCalendar() {
         ? ['RRULE:FREQ=DAILY']
         : [`RRULE:FREQ=WEEKLY;BYDAY=${item.daysOfWeek.map((d) => DAY_TO_ICAL[d]).join(',')}`];
 
+    const startDateStr =
+      item.recurrenceType === 'weekly'
+        ? firstMatchingDateStr(phNow, item.daysOfWeek)
+        : phNow.dateStr;
+
     await createCalendarEvent(
       {
         title: item.title,
-        dateStr: phNow.dateStr,
+        dateStr: startDateStr,
         startTime: item.startTime,
         duration: item.duration,
         notes: item.notes,

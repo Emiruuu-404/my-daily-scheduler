@@ -1,12 +1,12 @@
 /**
  * Vercel API Route: /api/telegram-remind
  *
- * Triggered every 15 minutes by GitHub Actions cron (or manually via Dashboard).
- * Uses PH Time (Asia/Manila, UTC+8) to send:
- *  - 07:30 AM: Morning Daily Digest + Wake Up / Black Coffee reminder + Milestone banner
- *  - 09:00 AM: Creatine + 2 pcs Fish Oil ping + Day-before Monthsary/Anniversary reminder (every 10th) + 7-day Anniversary heads-up (Nov 4)
- *  - 04:30 PM (MTWFS): Gym Session in 30 mins (5:00 PM) prep alert
- *  - Any extra Google Calendar event starting in 15..29 mins: 15-min advance Telegram reminder
+ * Minimal, zero-clutter Telegram reminders (PH Time · UTC+8):
+ *  - Only fires when a task reaches its reminder time (1 hour before; 7:30 AM exact for Wake Up)
+ *  - Each reminder is a compact card with a single [ ✅ Done ] button
+ *  - Tapping [ ✅ Done ] marks ✅ in Google Calendar and deletes the Telegram message!
+ *  - Monthsary: everyday 9:00 AM reminder 2 days before (9th & 10th) + 11th celebration
+ *  - Anniversary (Nov 11): everyday 9:00 AM reminder whole week before (Nov 4–10) + Nov 11 celebration
  */
 import {
   getPhNowParts,
@@ -20,13 +20,12 @@ import {
   isTelegramConfigured,
   escapeHtml,
   buildSingleTaskKeyboard,
-  buildChecklistKeyboard,
 } from './_telegram.js';
 import { isGoogleCalendarConfigured, listEventsForDate } from './_googleCalendar.js';
 
 function isAuthorized(req) {
   const secret = process.env.CRON_SECRET;
-  if (!secret) return true; // No secret set -> allow (dev/personal mode)
+  if (!secret) return true;
   const authHeader = req.headers['authorization'] || '';
   const querySecret = req.query?.secret || '';
   return authHeader === `Bearer ${secret}` || querySecret === secret;
@@ -41,64 +40,9 @@ function extractEventStartMinutesPh(event) {
   return { minutes: ph.minutesSinceMidnight, timeStr: ph.timeStr };
 }
 
-function buildMorningDigestText(phNow, fixedItems, calendarEvents, milestone) {
-  const lines = [];
-  lines.push(`☀️ <b>Good Morning! Daily Schedule (${phNow.dateStr} · PH Time)</b>`);
-
-  if (milestone?.isToday) {
-    lines.push('');
-    lines.push(`${milestone.emoji} <b>HAPPY ${escapeHtml(milestone.label.toUpperCase())}!</b> ${milestone.emoji}`);
-  } else if (milestone?.daysBefore === 1) {
-    lines.push('');
-    lines.push(`⏰ <b>HEADS UP:</b> Bukas na ang <b>${escapeHtml(milestone.label)}</b> niyo!`);
-  } else if (milestone?.daysBefore >= 2) {
-    lines.push('');
-    lines.push(`${milestone.emoji} <b>COUNTDOWN:</b> ${milestone.daysBefore} days left bago ang <b>${escapeHtml(milestone.label)}</b> niyo!`);
-  }
-
-  lines.push('');
-  lines.push('<b>📌 Fixed Routine Today:</b>');
-  for (const item of fixedItems) {
-    lines.push(`• <b>${formatTime12h(item.startTime)}</b> — ${escapeHtml(item.title)}`);
-  }
-
-  const fixedIds = new Set(fixedItems.map((f) => f.id));
-  const extraEvents = (calendarEvents || []).filter(
-    (ev) => !fixedIds.has(ev?.extendedProperties?.private?.personalSchedulerId)
-  );
-
-  if (extraEvents.length > 0) {
-    lines.push('');
-    lines.push('<b>🗓️ Google Calendar Tasks Today:</b>');
-    for (const ev of extraEvents) {
-      const startInfo = extractEventStartMinutesPh(ev);
-      const timeLabel = startInfo ? formatTime12h(startInfo.timeStr) : 'All day';
-      lines.push(`• <b>${timeLabel}</b> — ${escapeHtml(ev.summary || '(Untitled)')}`);
-    }
-  }
-
-  lines.push('');
-  lines.push('<i>Tip: Reply /add 14:00 Task name to add a task straight to Google Calendar.</i>');
-  return lines.join('\n');
-}
-
-function buildDigestChecklistItems(fixedItems, calendarEvents) {
-  const fixedIds = new Set(fixedItems.map((f) => f.id));
-  const items = fixedItems.map((f) => ({
-    refKey: f.id,
-    title: `${formatTime12h(f.startTime)} ${f.title}`,
-    done: false,
-  }));
-  for (const ev of calendarEvents || []) {
-    if (fixedIds.has(ev?.extendedProperties?.private?.personalSchedulerId)) continue;
-    const isDone = String(ev.summary || '').startsWith('✅');
-    items.push({
-      refKey: `gcal:${String(ev.id).slice(0, 32)}`,
-      title: ev.summary || '(Untitled)',
-      done: isDone,
-    });
-  }
-  return items;
+function formatMinimalReminder(timeStr, title, leadMins) {
+  const lead = leadMins >= 60 ? 'in 1 hr' : leadMins > 0 ? `in ${leadMins}m` : 'now';
+  return `⏰ <b>${formatTime12h(timeStr)}</b> — ${escapeHtml(title)}\n<i>${lead}</i>`;
 }
 
 export default async function handler(req, res) {
@@ -110,7 +54,7 @@ export default async function handler(req, res) {
 
   if (!isTelegramConfigured()) {
     return res.status(400).json({
-      error: 'Telegram is not configured. Add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Vercel Environment Variables.',
+      error: 'Telegram is not configured.',
     });
   }
 
@@ -131,45 +75,40 @@ export default async function handler(req, res) {
   const sent = [];
 
   try {
-    // Manual test ping from dashboard
-    if (mode === 'test') {
-      const msg = `✅ <b>Personal Scheduler Connected!</b>\nPH Time now: <code>${phNow.dateStr} ${formatTime12h(phNow.timeStr)}</code>\nFixed blocks today: ${fixedToday.length}`;
-      await sendTelegramMessage(msg);
-      return res.status(200).json({ ok: true, mode, phNow, sent: ['test'] });
-    }
-
-    // Manual digest trigger from dashboard
-    if (mode === 'digest') {
-      const msg = buildMorningDigestText(phNow, fixedToday, calendarEvents, milestone);
-      const replyMarkup = buildChecklistKeyboard(phNow.dateStr, buildDigestChecklistItems(fixedToday, calendarEvents));
-      await sendTelegramMessage(msg, { replyMarkup });
-      return res.status(200).json({ ok: true, mode, phNow, sent: ['morning_digest'] });
+    // Manual test ping from dashboard: sends a clean minimal sample reminder card
+    if (mode === 'test' || mode === 'digest') {
+      const nextUpcoming =
+        fixedToday.find((f) => parseTimeToMinutes(f.startTime) >= phNow.minutesSinceMidnight) ||
+        fixedToday[0];
+      const msg = formatMinimalReminder(
+        nextUpcoming.startTime,
+        nextUpcoming.title,
+        nextUpcoming.remindBeforeMinutes
+      );
+      await sendTelegramMessage(msg, {
+        replyMarkup: buildSingleTaskKeyboard(phNow.dateStr, nextUpcoming.id),
+      });
+      return res.status(200).json({ ok: true, mode, phNow, sent: [nextUpcoming.id] });
     }
 
     // Automatic 15-minute cron window checks
     const nowMin = phNow.minutesSinceMidnight;
     const inWindow = (targetMin, windowMins = 15) => nowMin >= targetMin && nowMin < targetMin + windowMins;
 
-    // 1. Morning Digest at 07:30 PH (bundled with Wake Up / Black Coffee + 1-click Done buttons)
-    if (inWindow(parseTimeToMinutes('07:30'))) {
-      const msg = buildMorningDigestText(phNow, fixedToday, calendarEvents, milestone);
-      const replyMarkup = buildChecklistKeyboard(phNow.dateStr, buildDigestChecklistItems(fixedToday, calendarEvents));
-      await sendTelegramMessage(msg, { replyMarkup });
-      sent.push('morning_digest_0730');
-    }
-
-    // 2. Fixed schedule pings (excluding 07:30 which is already bundled in morning digest)
+    // 1. Fixed schedule reminders — ONLY fire at reminder time (1 hr before; 7:30 AM exact for wake-up)
     for (const item of fixedToday) {
-      if (item.id === 'fixed-wakeup-coffee') continue;
+      const gcalMatch = calendarEvents.find(
+        (ev) => ev?.extendedProperties?.private?.personalSchedulerId === item.id
+      );
+      if (gcalMatch && String(gcalMatch.summary || '').startsWith('✅')) continue;
+
       const startMin = parseTimeToMinutes(item.startTime);
       if (startMin === null) continue;
-      const triggerMin = startMin - (item.remindBeforeMinutes || 0);
+      const lead = item.remindBeforeMinutes || 0;
+      const triggerMin = startMin - lead;
+
       if (inWindow(triggerMin)) {
-        const leadText =
-          item.remindBeforeMinutes > 0
-            ? `in ${item.remindBeforeMinutes} mins (${formatTime12h(item.startTime)})`
-            : `now (${formatTime12h(item.startTime)})`;
-        const msg = `🔔 <b>Reminder (${leadText}):</b>\n<b>${escapeHtml(item.title)}</b>\n${escapeHtml(item.notes || '')}`;
+        const msg = formatMinimalReminder(item.startTime, item.title, lead);
         await sendTelegramMessage(msg, {
           replyMarkup: buildSingleTaskKeyboard(phNow.dateStr, item.id),
         });
@@ -177,34 +116,42 @@ export default async function handler(req, res) {
       }
     }
 
-    // 3. Advance everyday reminders at 09:00 AM PH:
+    // 2. Milestone celebration on the 11th at 7:30 AM PH
+    if (milestone?.isToday && inWindow(parseTimeToMinutes('07:30'))) {
+      const msg = `${milestone.emoji} <b>Happy ${escapeHtml(milestone.label)}!</b>`;
+      await sendTelegramMessage(msg, {
+        replyMarkup: buildSingleTaskKeyboard(phNow.dateStr, `milestone-${phNow.dateStr}`),
+      });
+      sent.push(`milestone_today_${milestone.label}`);
+    }
+
+    // 3. Advance everyday reminders at 9:00 AM PH:
     //    - Monthsary: 2 days before (9th & 10th)
     //    - Anniversary: whole week before (Nov 4 to Nov 10)
     if (milestone && milestone.daysBefore >= 1 && inWindow(parseTimeToMinutes('09:00'))) {
-      const countdownText =
-        milestone.daysBefore === 1
-          ? `Bukas na ang <b>${escapeHtml(milestone.label)}</b> niyo (11th)!`
-          : `<b>${milestone.daysBefore} days left</b> bago ang <b>${escapeHtml(milestone.label)}</b> niyo (11th)!`;
-      const header =
-        milestone.type === 'anniversary'
-          ? `💍 <b>Anniversary Week Countdown (${milestone.daysBefore}d left)</b>`
-          : `❤️ <b>Monthsary Reminder (${milestone.daysBefore}d left)</b>`;
-      const msg = `${header}\n${countdownText}\nMay plano, reservation, o gift ka na ba?`;
-      await sendTelegramMessage(msg);
+      const when = milestone.daysBefore === 1 ? 'Tomorrow' : `In ${milestone.daysBefore} days`;
+      const msg = `${milestone.emoji} <b>${when}: ${escapeHtml(milestone.label)}</b>`;
+      await sendTelegramMessage(msg, {
+        replyMarkup: buildSingleTaskKeyboard(
+          phNow.dateStr,
+          `milestone-rem-${milestone.daysBefore}d-${phNow.dateStr}`
+        ),
+      });
       sent.push(`milestone_countdown_${milestone.daysBefore}d_${milestone.label}`);
     }
 
-    // 5. Extra Google Calendar events: remind 15 mins before start (with 1-click Done button)
+    // 4. Extra Google Calendar events: ONLY fire 1 hour before start
     const fixedIds = new Set(fixedToday.map((f) => f.id));
     for (const ev of calendarEvents) {
       const psId = ev?.extendedProperties?.private?.personalSchedulerId;
       if (psId && (fixedIds.has(psId) || psId.startsWith('milestone-'))) continue;
-      if (String(ev.summary || '').startsWith('✅')) continue; // Already marked done!
+      if (String(ev.summary || '').startsWith('✅')) continue;
+
       const startInfo = extractEventStartMinutesPh(ev);
       if (!startInfo) continue;
-      const triggerMin = startInfo.minutes - 15;
+      const triggerMin = startInfo.minutes - 60; // 1 hour before
       if (inWindow(triggerMin)) {
-        const msg = `🗓️ <b>Upcoming in 15 mins (${formatTime12h(startInfo.timeStr)}):</b>\n<b>${escapeHtml(ev.summary || '(Untitled)')}</b>`;
+        const msg = formatMinimalReminder(startInfo.timeStr, ev.summary || '(Untitled)', 60);
         await sendTelegramMessage(msg, {
           replyMarkup: buildSingleTaskKeyboard(phNow.dateStr, `gcal:${String(ev.id).slice(0, 32)}`),
         });

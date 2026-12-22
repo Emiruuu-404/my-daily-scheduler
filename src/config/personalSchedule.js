@@ -43,7 +43,7 @@ export const DEFAULT_FIXED_SCHEDULES = [
     isAllDay: false,
     recurrenceType: 'daily',
     daysOfWeek: [0, 1, 2, 3, 4, 5, 6],
-    remindBeforeMinutes: 0, // Exact 9:00 AM ping so you take supplements right away
+    remindBeforeMinutes: 60, // 8:00 AM (1 hr before)
     notes: 'Daily supplements: 1 scoop creatine + 2 pcs fish oil capsules with water.',
     subtasks: [
       { id: 'st-creatine', title: 'Drink creatine', completed: false },
@@ -59,7 +59,7 @@ export const DEFAULT_FIXED_SCHEDULES = [
     isAllDay: false,
     recurrenceType: 'weekly',
     daysOfWeek: [1, 2, 3, 5, 6], // Mon, Tue, Wed, Fri, Sat (MTWFS; Rest: Thu & Sun)
-    remindBeforeMinutes: 30, // 4:30 PM heads-up to prep gym bag / pre-workout
+    remindBeforeMinutes: 60, // 4:00 PM (1 hr before)
     notes: 'Fixed Gym Days: Mon, Tue, Wed, Fri, Sat (Rest: Thu & Sun).',
     subtasks: [],
   },

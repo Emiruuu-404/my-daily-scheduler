@@ -90,3 +90,5 @@ dayglance-ios/**/*.xcuserdatad/
 # macOS
 .DS_Store
 .claude/worktrees/
+.vercel
+.env*

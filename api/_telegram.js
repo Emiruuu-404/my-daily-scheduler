@@ -60,34 +60,38 @@ export async function editTelegramMessage(chatId, messageId, text, replyMarkup =
   });
 }
 
+export async function deleteTelegramMessage(chatId, messageId) {
+  return telegramRequest('deleteMessage', {
+    chat_id: chatId,
+    message_id: messageId,
+  });
+}
+
 /**
- * Build a 1-click inline keyboard row for a single reminder message.
- * callback_data max length in Telegram is 64 bytes, so keep payloads compact.
+ * Ultra-minimal 1-click Done button for single reminders.
+ * Tapping Done marks ✅ in Google Calendar and deletes the reminder message.
  */
 export function buildSingleTaskKeyboard(dateStr, refKey) {
   const safeKey = String(refKey).slice(0, 40);
   return {
     inline_keyboard: [
-      [
-        { text: '✅ Mark Done', callback_data: `done|${dateStr}|${safeKey}` },
-        { text: '⏭️ Skip Today', callback_data: `skip|${dateStr}|${safeKey}` },
-      ],
+      [{ text: '✅ Done', callback_data: `done|${dateStr}|${safeKey}` }],
     ],
   };
 }
 
 /**
- * Build 1-click inline checkoff buttons for a list of tasks (Morning Digest / /today).
+ * Build 1-click inline checkoff buttons ONLY for remaining (not-yet-done) tasks.
  */
 export function buildChecklistKeyboard(dateStr, items) {
   const rows = [];
-  for (const item of items.slice(0, 10)) {
-    const label = item.title.length > 26 ? `${item.title.slice(0, 25)}…` : item.title;
+  for (const item of items.filter((i) => !i.done).slice(0, 10)) {
+    const label = item.title.length > 28 ? `${item.title.slice(0, 27)}…` : item.title;
     const safeKey = String(item.refKey).slice(0, 40);
     rows.push([
       {
-        text: item.done ? `✅ ${label}` : `⬜ Done: ${label}`,
-        callback_data: item.done ? `noop` : `listdone|${dateStr}|${safeKey}`,
+        text: `✅ ${label}`,
+        callback_data: `listdone|${dateStr}|${safeKey}`,
       },
     ]);
   }

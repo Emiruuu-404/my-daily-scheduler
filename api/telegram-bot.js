@@ -18,6 +18,7 @@ import {
   sendTelegramMessage,
   answerCallbackQuery,
   editTelegramMessage,
+  deleteTelegramMessage,
   buildChecklistKeyboard,
   escapeHtml,
 } from './_telegram.js';
@@ -108,34 +109,35 @@ async function handleCallbackQuery(callbackQuery, allowedChatId) {
   }
 
   if (action === 'done' || action === 'skip') {
-    const isSkip = action === 'skip';
-    const badge = isSkip ? '⏭️ <b>SKIPPED TODAY</b>' : '✅ <b>TASK DONE</b>';
-    const originalText = callbackQuery.message?.text || '';
-    const updatedText = `${badge} <i>(${formatTime12h(phNow.timeStr)} PH${gcalNote})</i>\n\n<s>${escapeHtml(originalText)}</s>`;
-    await editTelegramMessage(chatId, messageId, updatedText, {
-      inline_keyboard: [[{ text: isSkip ? '⏭️ Skipped' : '✅ Completed', callback_data: 'noop' }]],
-    });
-    await answerCallbackQuery(callbackQuery.id, isSkip ? 'Skipped for today!' : 'Marked as Done! ✅');
+    await answerCallbackQuery(callbackQuery.id, 'Done! ✅' + gcalNote);
+    try {
+      await deleteTelegramMessage(chatId, messageId);
+    } catch (_) {
+      // Fallback if message is too old to delete (>48h)
+      await editTelegramMessage(chatId, messageId, `✅ Done (${formatTime12h(phNow.timeStr)} PH)`);
+    }
     return;
   }
 
   if (action === 'listdone') {
-    // Update the specific clicked button inside the /today or Morning Digest inline checklist
     const existingRows = callbackQuery.message?.reply_markup?.inline_keyboard || [];
-    const updatedRows = existingRows.map((row) =>
-      row.map((btn) => {
-        if (btn.callback_data === data) {
-          const cleanLabel = btn.text.replace(/^⬜\s*Done:\s*/, '');
-          return { text: `✅ ${cleanLabel}`, callback_data: 'noop' };
-        }
-        return btn;
-      })
+    const remainingRows = existingRows.filter(
+      (row) => !row.some((btn) => btn.callback_data === data)
     );
-    const originalHtml = escapeHtml(callbackQuery.message?.text || '');
-    await editTelegramMessage(chatId, messageId, originalHtml, {
-      inline_keyboard: updatedRows,
-    });
-    await answerCallbackQuery(callbackQuery.id, `Marked Done! ✅${gcalNote}`);
+    await answerCallbackQuery(callbackQuery.id, 'Done! ✅' + gcalNote);
+
+    if (remainingRows.length === 0) {
+      try {
+        await deleteTelegramMessage(chatId, messageId);
+      } catch (_) {
+        await editTelegramMessage(chatId, messageId, '✨ All done for today!');
+      }
+    } else {
+      const originalHtml = escapeHtml(callbackQuery.message?.text || '');
+      await editTelegramMessage(chatId, messageId, originalHtml, {
+        inline_keyboard: remainingRows,
+      });
+    }
     return;
   }
 
