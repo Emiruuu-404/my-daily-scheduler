@@ -74,11 +74,18 @@ async function gcalFetch(path, { method = 'GET', body, token } = {}) {
  * List all events on a given PH date (YYYY-MM-DD).
  */
 export async function listEventsForDate(dateStr, token) {
+  return listEventsInRange(dateStr, dateStr, token);
+}
+
+/**
+ * List all events across an inclusive PH date range (YYYY-MM-DD to YYYY-MM-DD).
+ */
+export async function listEventsInRange(startDateStr, endDateStr, token) {
   const calId = encodeURIComponent(getCalendarId());
-  const timeMin = encodeURIComponent(`${dateStr}T00:00:00+08:00`);
-  const timeMax = encodeURIComponent(`${dateStr}T23:59:59+08:00`);
+  const timeMin = encodeURIComponent(`${startDateStr}T00:00:00+08:00`);
+  const timeMax = encodeURIComponent(`${endDateStr}T23:59:59+08:00`);
   const data = await gcalFetch(
-    `/calendars/${calId}/events?singleEvents=true&orderBy=startTime&timeMin=${timeMin}&timeMax=${timeMax}`,
+    `/calendars/${calId}/events?singleEvents=true&orderBy=startTime&maxResults=250&timeMin=${timeMin}&timeMax=${timeMax}`,
     { token }
   );
   return data.items || [];
@@ -317,11 +324,24 @@ export async function markCalendarEventStatus({ dateStr, refKey, status = 'done'
   const prefix = status === 'skip' ? '⏭️ [Skipped] ' : '✅ ';
   const newSummary = `${prefix}${cleanTitle}`;
 
+  // Stamp exact PH completion timestamp into the event description for permanent audit history
+  const phNow = getPhNowParts();
+  const h24 = phNow.hour;
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  const time12 = `${h12}:${String(phNow.minute).padStart(2, '0')} ${suffix}`;
+  const logLine =
+    status === 'skip'
+      ? `⏭️ Skipped: ${phNow.dateStr} ${time12} PH via Telegram`
+      : `✅ Completed: ${phNow.dateStr} ${time12} PH via Telegram`;
+  const existingDesc = (target.description || '').trim();
+  const newDescription = existingDesc ? `${existingDesc}\n\n${logLine}` : logLine;
+
   await gcalFetch(`/calendars/${calId}/events/${encodeURIComponent(target.id)}`, {
     method: 'PATCH',
-    body: { summary: newSummary },
+    body: { summary: newSummary, description: newDescription },
     token,
   });
 
-  return { synced: true, summary: newSummary };
+  return { synced: true, summary: newSummary, logLine };
 }

@@ -24,6 +24,7 @@ import {
 import {
   isGoogleCalendarConfigured,
   listEventsForDate,
+  listEventsInRange,
   createCalendarEvent,
   syncFixedSchedulesToCalendar,
   markCalendarEventStatus,
@@ -283,6 +284,11 @@ function detectNaturalIntent(text) {
     return { type: 'show_schedule', dayOffset: isTomorrow ? 1 : 0 };
   }
 
+  // Asking about history / logs / weekly stats
+  if (/\b(history|logs?|stats?|report|completed|natapos)\b/.test(lower)) {
+    return { type: 'history' };
+  }
+
   // Asking about monthsary / anniversary
   if (/\b(monthsary|montsary|anniversary|anniv)\b/.test(lower) && (/\b(next|when|kailan|kelan|what|check|show)\b/.test(lower) || lower.endsWith('?'))) {
     return { type: 'next_milestone' };
@@ -348,6 +354,64 @@ async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
       replyMarkup: buildChecklistKeyboard(dateStr, checklistItems),
     });
   }
+}
+
+async function sendHistoryLog(phNow, chatId, days = 7) {
+  if (!isGoogleCalendarConfigured()) {
+    await sendTelegramMessage('⚠️ Google Calendar is not configured yet.', { chatId });
+    return;
+  }
+
+  const startDate = shiftPhDate(phNow, -(days - 1));
+  const endDate = phNow.dateStr;
+  const events = await listEventsInRange(startDate, endDate);
+
+  // Exclude milestone banners from task completion stats
+  const taskEvents = events.filter((ev) => {
+    const psId = ev?.extendedProperties?.private?.personalSchedulerId || '';
+    return !psId.startsWith('milestone-');
+  });
+
+  if (taskEvents.length === 0) {
+    await sendTelegramMessage(`📊 No logged tasks found from ${startDate} to ${endDate}.`, { chatId });
+    return;
+  }
+
+  let doneCount = 0;
+  const byDate = new Map();
+
+  for (const ev of taskEvents) {
+    const summary = ev.summary || '(Untitled)';
+    const isDone = summary.startsWith('✅');
+    if (isDone) doneCount++;
+
+    const rawStart = ev.start?.dateTime || ev.start?.date || endDate;
+    const dayKey = ev.start?.dateTime ? getPhNowParts(new Date(rawStart)).dateStr : rawStart.slice(0, 10);
+    if (!byDate.has(dayKey)) byDate.set(dayKey, []);
+    byDate.get(dayKey).push({ summary, isDone });
+  }
+
+  const pct = Math.round((doneCount / taskEvents.length) * 100);
+  const lines = [
+    `📊 <b>Task History (${startDate} → ${endDate})</b>`,
+    `Completed: <b>${doneCount}/${taskEvents.length}</b> (${pct}%)`,
+    '',
+  ];
+
+  // Show newest days first (up to 7 days)
+  const sortedDates = [...byDate.keys()].sort((a, b) => (a < b ? 1 : -1));
+  for (const d of sortedDates) {
+    const dayItems = byDate.get(d);
+    const dayDone = dayItems.filter((i) => i.isDone).length;
+    lines.push(`<b>${d}</b> (${dayDone}/${dayItems.length})`);
+    for (const item of dayItems) {
+      const icon = item.isDone ? '✅' : '⬜';
+      const clean = item.summary.replace(/^✅\s*/, '');
+      lines.push(`  ${icon} ${escapeHtml(clean)}`);
+    }
+  }
+
+  await sendTelegramMessage(lines.join('\n'), { chatId });
 }
 
 export default async function handler(req, res) {
@@ -416,6 +480,7 @@ export default async function handler(req, res) {
           '',
           '<b>Commands:</b>',
           '• <code>/today</code> — Remaining tasks today',
+          '• <code>/history</code> — Last 7 days completion log & stats',
           '• <code>/next</code> — Next Monthsary / Anniversary',
           '• <code>/sync</code> — Sync fixed routine to Google Calendar',
         ].join('\n'),
@@ -423,6 +488,8 @@ export default async function handler(req, res) {
       );
     } else if (/^\/today/i.test(text)) {
       await sendScheduleForDate(phNow.dateStr, phNow.dayOfWeek, chatId);
+    } else if (/^\/history/i.test(text)) {
+      await sendHistoryLog(phNow, chatId, 7);
     } else if (/^\/sync/i.test(text)) {
       if (!isGoogleCalendarConfigured()) {
         await sendTelegramMessage('⚠️ Google Calendar is not configured yet.', { chatId });
@@ -451,6 +518,8 @@ export default async function handler(req, res) {
         const targetDate = shiftPhDate(phNow, intent.dayOffset);
         const targetDow = (phNow.dayOfWeek + intent.dayOffset) % 7;
         await sendScheduleForDate(targetDate, targetDow, chatId);
+      } else if (intent.type === 'history') {
+        await sendHistoryLog(phNow, chatId, 7);
       } else if (intent.type === 'next_milestone') {
         const nextMs = getNextMilestone(phNow);
         if (nextMs) {
