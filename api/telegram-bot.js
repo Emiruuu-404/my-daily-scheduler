@@ -270,6 +270,86 @@ async function scheduleParsedTask(parsed, chatId, sourceLabel = 'Telegram') {
   );
 }
 
+function detectNaturalIntent(text) {
+  const lower = text.toLowerCase().trim();
+
+  // Asking about today's or tomorrow's schedule (English & Taglish)
+  if (
+    /\b(schedule|sched|tasks?|agenda|gagawin|ganap|list)\b/.test(lower) &&
+    (/\b(what|whats|what's|show|list|check|view|get|my|ano|anong|meron|today|ngayon|tomorrow|bukas)\b/.test(lower) ||
+      lower.endsWith('?'))
+  ) {
+    const isTomorrow = /\b(tomorrow|bukas|tmrw|tom)\b/.test(lower);
+    return { type: 'show_schedule', dayOffset: isTomorrow ? 1 : 0 };
+  }
+
+  // Asking about monthsary / anniversary
+  if (/\b(monthsary|montsary|anniversary|anniv)\b/.test(lower) && (/\b(next|when|kailan|kelan|what|check|show)\b/.test(lower) || lower.endsWith('?'))) {
+    return { type: 'next_milestone' };
+  }
+
+  // Any other question (ends with ? or starts with question words) without an explicit time -> never schedule as a task
+  const hasTime = /\b\d{1,2}(:\d{2})?\s*(am|pm)\b|\b([01]?\d|2[0-3]):[0-5]\d\b/i.test(lower);
+  if (!hasTime && (lower.endsWith('?') || /^(what|what's|whats|when|where|how|who|why|ano|anong|kailan|kelan|paano|show|list)\b/i.test(lower))) {
+    return { type: 'help' };
+  }
+
+  return { type: 'schedule' };
+}
+
+async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
+  const fixed = getFixedSchedulesForDay(dayOfWeek);
+  const checklistItems = [];
+
+  let calendarEvents = [];
+  if (isGoogleCalendarConfigured()) {
+    try {
+      calendarEvents = await listEventsForDate(dateStr);
+    } catch (err) {
+      console.error('Failed to list GCal events:', err.message);
+    }
+  }
+
+  for (const f of fixed) {
+    const gcalMatch = calendarEvents.find(
+      (ev) => ev?.extendedProperties?.private?.personalSchedulerId === f.id
+    );
+    const isDone = Boolean(gcalMatch && String(gcalMatch.summary || '').startsWith('✅'));
+    if (!isDone) {
+      checklistItems.push({
+        refKey: f.id,
+        title: `${formatTime12h(f.startTime)} ${f.title}`,
+        done: false,
+      });
+    }
+  }
+
+  const fixedIds = new Set(fixed.map((f) => f.id));
+  const extra = calendarEvents.filter(
+    (ev) => !fixedIds.has(ev?.extendedProperties?.private?.personalSchedulerId)
+  );
+  for (const ev of extra) {
+    if (String(ev.summary || '').startsWith('✅')) continue;
+    const dt = ev.start?.dateTime
+      ? formatTime12h(getPhNowParts(new Date(ev.start.dateTime)).timeStr)
+      : 'All day';
+    checklistItems.push({
+      refKey: `gcal:${String(ev.id).slice(0, 32)}`,
+      title: `${dt} ${ev.summary || '(Untitled)'}`,
+      done: false,
+    });
+  }
+
+  if (checklistItems.length === 0) {
+    await sendTelegramMessage(`✨ All done for ${dateStr}!`, { chatId });
+  } else {
+    await sendTelegramMessage(`📅 <b>Remaining (${dateStr})</b>`, {
+      chatId,
+      replyMarkup: buildChecklistKeyboard(dateStr, checklistItems),
+    });
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(200).json({ ok: true, info: 'Telegram Bot Webhook active.' });
@@ -342,56 +422,7 @@ export default async function handler(req, res) {
         { chatId }
       );
     } else if (/^\/today/i.test(text)) {
-      const fixed = getFixedSchedulesForDay(phNow.dayOfWeek);
-      const checklistItems = [];
-
-      let calendarEvents = [];
-      if (isGoogleCalendarConfigured()) {
-        try {
-          calendarEvents = await listEventsForDate(phNow.dateStr);
-        } catch (err) {
-          console.error('Failed to list GCal events in /today:', err.message);
-        }
-      }
-
-      for (const f of fixed) {
-        const gcalMatch = calendarEvents.find(
-          (ev) => ev?.extendedProperties?.private?.personalSchedulerId === f.id
-        );
-        const isDone = Boolean(gcalMatch && String(gcalMatch.summary || '').startsWith('✅'));
-        if (!isDone) {
-          checklistItems.push({
-            refKey: f.id,
-            title: `${formatTime12h(f.startTime)} ${f.title}`,
-            done: false,
-          });
-        }
-      }
-
-      const fixedIds = new Set(fixed.map((f) => f.id));
-      const extra = calendarEvents.filter(
-        (ev) => !fixedIds.has(ev?.extendedProperties?.private?.personalSchedulerId)
-      );
-      for (const ev of extra) {
-        if (String(ev.summary || '').startsWith('✅')) continue;
-        const dt = ev.start?.dateTime
-          ? formatTime12h(getPhNowParts(new Date(ev.start.dateTime)).timeStr)
-          : 'All day';
-        checklistItems.push({
-          refKey: `gcal:${String(ev.id).slice(0, 32)}`,
-          title: `${dt} ${ev.summary || '(Untitled)'}`,
-          done: false,
-        });
-      }
-
-      if (checklistItems.length === 0) {
-        await sendTelegramMessage('✨ All done for today!', { chatId });
-      } else {
-        await sendTelegramMessage(`📅 <b>Remaining Today (${phNow.dateStr})</b>`, {
-          chatId,
-          replyMarkup: buildChecklistKeyboard(phNow.dateStr, checklistItems),
-        });
-      }
+      await sendScheduleForDate(phNow.dateStr, phNow.dayOfWeek, chatId);
     } else if (/^\/sync/i.test(text)) {
       if (!isGoogleCalendarConfigured()) {
         await sendTelegramMessage('⚠️ Google Calendar is not configured yet.', { chatId });
@@ -415,16 +446,40 @@ export default async function handler(req, res) {
         );
       }
     } else {
-      // Natural text scheduling (works with or without /add!)
-      let parsed = parseNaturalTextLocal(text, phNow);
-      if ((!parsed || !parsed.startTime) && process.env.GEMINI_API_KEY) {
-        const aiParsed = await parseWithGemini({ text, phNow });
-        if (aiParsed) parsed = aiParsed;
-      }
-      if (!parsed) {
-        await sendTelegramMessage('Example: <code>2pm today clean motor</code> or <code>bukas 9am dentist</code>', { chatId });
+      const intent = detectNaturalIntent(text);
+      if (intent.type === 'show_schedule') {
+        const targetDate = shiftPhDate(phNow, intent.dayOffset);
+        const targetDow = (phNow.dayOfWeek + intent.dayOffset) % 7;
+        await sendScheduleForDate(targetDate, targetDow, chatId);
+      } else if (intent.type === 'next_milestone') {
+        const nextMs = getNextMilestone(phNow);
+        if (nextMs) {
+          const cadence =
+            nextMs.type === 'anniversary'
+              ? 'Everyday reminders whole week before (Nov 4–10 · 9:00 AM PH).'
+              : 'Everyday reminders 2 days before (9th & 10th · 9:00 AM PH).';
+          await sendTelegramMessage(
+            `${nextMs.emoji} <b>${escapeHtml(nextMs.label)}</b> · ${nextMs.dateStr}\n<i>${cadence}</i>`,
+            { chatId }
+          );
+        }
+      } else if (intent.type === 'help') {
+        await sendTelegramMessage(
+          'Try:\n• <code>what\'s my schedule today?</code>\n• <code>2pm today clean motor</code>\n• <code>bukas 9am dentist</code>',
+          { chatId }
+        );
       } else {
-        await scheduleParsedTask(parsed, chatId, 'Telegram');
+        // Natural text scheduling (works with or without /add!)
+        let parsed = parseNaturalTextLocal(text, phNow);
+        if ((!parsed || !parsed.startTime) && process.env.GEMINI_API_KEY) {
+          const aiParsed = await parseWithGemini({ text, phNow });
+          if (aiParsed) parsed = aiParsed;
+        }
+        if (!parsed) {
+          await sendTelegramMessage('Example: <code>2pm today clean motor</code> or <code>bukas 9am dentist</code>', { chatId });
+        } else {
+          await scheduleParsedTask(parsed, chatId, 'Telegram');
+        }
       }
     }
 
