@@ -19,6 +19,7 @@ import {
   editTelegramMessage,
   deleteTelegramMessage,
   buildChecklistKeyboard,
+  buildDeleteKeyboard,
   buildProgressBar,
   escapeHtml,
 } from './_telegram.js';
@@ -29,6 +30,8 @@ import {
   createCalendarEvent,
   syncFixedSchedulesToCalendar,
   markCalendarEventStatus,
+  deleteCalendarEvent,
+  updateCalendarEvent,
 } from './_googleCalendar.js';
 
 function shiftPhDate(phNow, daysDelta) {
@@ -214,6 +217,35 @@ async function handleCallbackQuery(callbackQuery, allowedChatId) {
     console.error('Failed to update Google Calendar on callback:', err.message);
   }
 
+  if (action === 'del') {
+    let delNote = 'Deleted! 🗑️';
+    try {
+      const delRes = await deleteCalendarEvent({ dateStr: dateStr || phNow.dateStr, refKey });
+      if (!delRes.deleted) delNote = 'Already removed';
+    } catch (err) {
+      delNote = `Error: ${err.message}`;
+    }
+    const existingRows = callbackQuery.message?.reply_markup?.inline_keyboard || [];
+    const remainingRows = existingRows.filter(
+      (row) => !row.some((btn) => btn.callback_data === data)
+    );
+    await answerCallbackQuery(callbackQuery.id, delNote);
+
+    if (remainingRows.length === 0) {
+      try {
+        await deleteTelegramMessage(chatId, messageId);
+      } catch (_) {
+        await editTelegramMessage(chatId, messageId, '🗑️ All selected tasks deleted.');
+      }
+    } else {
+      const originalHtml = escapeHtml(callbackQuery.message?.text || '');
+      await editTelegramMessage(chatId, messageId, originalHtml, {
+        inline_keyboard: remainingRows,
+      });
+    }
+    return;
+  }
+
   if (action === 'done' || action === 'skip') {
     await answerCallbackQuery(callbackQuery.id, 'Done! ✅' + gcalNote);
     try {
@@ -288,6 +320,16 @@ function detectNaturalIntent(text) {
   ) {
     const isTomorrow = /\b(tomorrow|bukas|tmrw|tom)\b/.test(lower);
     return { type: 'show_schedule', dayOffset: isTomorrow ? 1 : 0 };
+  }
+
+  // Natural delete / cancel intent: "delete clean motor", "cancel gym today"
+  if (/^(delete|remove|cancel|del)\s+.+/i.test(lower)) {
+    return { type: 'delete_natural' };
+  }
+
+  // Natural edit / reschedule / rename intent: "move gym to 6pm", "resched clean motor to 4pm", "rename clean motor to wash bike"
+  if (/^(move|resched|reschedule|edit|change|rename)\s+.+\s+(to|sa)\s+.+/i.test(lower)) {
+    return { type: 'edit_natural' };
   }
 
   // Clear Telegram chat messages (never touches Google Calendar history!)
@@ -496,6 +538,121 @@ async function clearRecentChat(chatId, latestMessageId, maxBack = 60) {
   await sendTelegramMessage('🧹 <b>Chat cleared</b> · /today · /history', { chatId });
 }
 
+function extractTimeFromStr(str) {
+  const m12 = str.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
+  if (m12) {
+    let h = Number(m12[1]);
+    const m = Number(m12[2] || 0);
+    const mer = m12[3].toLowerCase();
+    if (mer === 'pm' && h < 12) h += 12;
+    if (mer === 'am' && h === 12) h = 0;
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+    }
+  }
+  const m24 = str.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (m24) {
+    return `${String(Number(m24[1])).padStart(2, '0')}:${m24[2]}`;
+  }
+  return null;
+}
+
+async function sendDeleteMenu(dateStr, chatId) {
+  if (!isGoogleCalendarConfigured()) {
+    await sendTelegramMessage('⚠️ Google Calendar is not configured yet.', { chatId });
+    return;
+  }
+  const events = await listEventsForDate(dateStr);
+  const items = events
+    .filter((ev) => !(ev?.extendedProperties?.private?.personalSchedulerId || '').startsWith('milestone-'))
+    .map((ev) => {
+      const phStart = ev.start?.dateTime ? getPhNowParts(new Date(ev.start.dateTime)) : null;
+      const dt = phStart ? formatTime12h(phStart.timeStr) : 'All day';
+      return {
+        refKey: `gcal:${String(ev.id).slice(0, 32)}`,
+        title: `${dt} — ${(ev.summary || '(Untitled)').replace(/^✅\s*/, '')}`,
+      };
+    });
+
+  if (items.length === 0) {
+    await sendTelegramMessage(`🗑️ No tasks found for ${dateStr} to delete.`, { chatId });
+    return;
+  }
+
+  await sendTelegramMessage(
+    `🗑️ <b>DELETE TASK (${dateStr})</b>\n━━━━━━━━━━━━━━━━━━\n<i>Tap any task below to delete it from Google Calendar:</i>`,
+    { chatId, replyMarkup: buildDeleteKeyboard(dateStr, items) }
+  );
+}
+
+async function handleEditCommand(rawText, phNow, chatId) {
+  const cleaned = rawText.replace(/^\/edit(@\w+)?\s*/i, '').trim();
+  const match = cleaned.match(/^(?:(?:move|resched|reschedule|edit|change|rename)\s+)?(.+?)\s+(?:to|sa)\s+(.+)$/i);
+  if (!match) {
+    await sendTelegramMessage(
+      [
+        '✏️ <b>HOW TO EDIT / RESCHEDULE</b>',
+        '━━━━━━━━━━━━━━━━━━',
+        '• <code>move gym to 6pm</code>',
+        '• <code>resched clean motor to 4:30pm</code>',
+        '• <code>rename clean motor to wash bike</code>',
+        '• <code>/edit gym to 6pm</code>',
+      ].join('\n'),
+      { chatId }
+    );
+    return;
+  }
+
+  let query = match[1].trim();
+  let targetVal = match[2].trim();
+  const isTomorrowQuery = /\b(tomorrow|bukas|tmrw|tom)\b/i.test(query);
+  const dateStr = shiftPhDate(phNow, isTomorrowQuery ? 1 : 0);
+  query = query.replace(/\b(today|ngayon|tomorrow|bukas|tmrw|tom)\b/gi, '').trim();
+
+  const isRename = /^rename\b/i.test(cleaned);
+  const newStartTime = isRename ? null : extractTimeFromStr(targetVal);
+  const isTargetTomorrow = /\b(tomorrow|bukas|tmrw|tom)\b/i.test(targetVal);
+  const newDateStr = isTargetTomorrow ? shiftPhDate(phNow, 1) : null;
+  const newTitle = !newStartTime && !newDateStr
+    ? targetVal.charAt(0).toUpperCase() + targetVal.slice(1)
+    : null;
+
+  const res = await updateCalendarEvent({ dateStr, query, newStartTime, newDateStr, newTitle });
+  if (!res.updated) {
+    await sendTelegramMessage(`❌ Could not find task matching "<b>${escapeHtml(query)}</b>" on ${dateStr}.`, { chatId });
+    return;
+  }
+
+  await sendTelegramMessage(
+    [
+      '✏️ <b>TASK UPDATED</b>',
+      '━━━━━━━━━━━━━━━━━━',
+      `📅 <b>Date:</b> ${res.dateStr}`,
+      `⏰ <b>Time:</b> ${res.startTime ? formatTime12h(res.startTime) : 'All day'}`,
+      `📌 <b>Task:</b> ${escapeHtml(res.summary)}`,
+    ].join('\n'),
+    { chatId }
+  );
+}
+
+async function handleDeleteNatural(rawText, phNow, chatId) {
+  let query = rawText.replace(/^\/delete(@\w+)?\s*/i, '').replace(/^(delete|remove|cancel|del)\s+/i, '').trim();
+  if (!query) {
+    await sendDeleteMenu(phNow.dateStr, chatId);
+    return;
+  }
+  const isTomorrow = /\b(tomorrow|bukas|tmrw|tom)\b/i.test(query);
+  const dateStr = shiftPhDate(phNow, isTomorrow ? 1 : 0);
+  query = query.replace(/\b(today|ngayon|tomorrow|bukas|tmrw|tom)\b/gi, '').trim();
+
+  const res = await deleteCalendarEvent({ dateStr, query });
+  if (!res.deleted) {
+    await sendTelegramMessage(`❌ Could not find task matching "<b>${escapeHtml(query)}</b>" on ${dateStr}.`, { chatId });
+    return;
+  }
+  await sendTelegramMessage(`🗑️ <b>Deleted:</b> ${escapeHtml(res.summary)} (${dateStr})`, { chatId });
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(200).json({ ok: true, info: 'Telegram Bot Webhook active.' });
@@ -562,6 +719,8 @@ export default async function handler(req, res) {
           '',
           '<b>Commands:</b>',
           '• <code>/today</code> — Remaining tasks today',
+          '• <code>/edit</code> — Reschedule or rename a task',
+          '• <code>/delete</code> — 1-click delete tasks',
           '• <code>/history</code> — Last 7 days completion log & stats',
           '• <code>/clear</code> — Clear Telegram chat (history stays saved)',
           '• <code>/next</code> — Next Monthsary / Anniversary',
@@ -575,6 +734,10 @@ export default async function handler(req, res) {
       await sendHistoryLog(phNow, chatId, 7);
     } else if (/^\/clear/i.test(text)) {
       await clearRecentChat(chatId, message.message_id);
+    } else if (/^\/delete/i.test(text)) {
+      await handleDeleteNatural(text, phNow, chatId);
+    } else if (/^\/edit/i.test(text)) {
+      await handleEditCommand(text, phNow, chatId);
     } else if (/^\/sync/i.test(text)) {
       if (!isGoogleCalendarConfigured()) {
         await sendTelegramMessage('⚠️ Google Calendar is not configured yet.', { chatId });
@@ -597,6 +760,9 @@ export default async function handler(req, res) {
           { chatId }
         );
       }
+    } else if (text.startsWith('/') && !/^\/add\b/i.test(text)) {
+      // Safety guard: never accidentally schedule unknown /commands as tasks
+      await sendTelegramMessage('Unknown command. Tap /help to see available commands.', { chatId });
     } else {
       const intent = detectNaturalIntent(text);
       if (intent.type === 'show_schedule') {
@@ -607,6 +773,10 @@ export default async function handler(req, res) {
         await sendHistoryLog(phNow, chatId, 7);
       } else if (intent.type === 'clear') {
         await clearRecentChat(chatId, message.message_id);
+      } else if (intent.type === 'delete_natural') {
+        await handleDeleteNatural(text, phNow, chatId);
+      } else if (intent.type === 'edit_natural') {
+        await handleEditCommand(text, phNow, chatId);
       } else if (intent.type === 'next_milestone') {
         const nextMs = getNextMilestone(phNow);
         if (nextMs) {

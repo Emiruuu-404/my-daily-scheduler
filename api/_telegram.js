@@ -98,6 +98,21 @@ export function buildChecklistKeyboard(dateStr, items) {
   return rows.length > 0 ? { inline_keyboard: rows } : undefined;
 }
 
+export function buildDeleteKeyboard(dateStr, items) {
+  const rows = [];
+  for (const item of items.slice(0, 10)) {
+    const label = item.title.length > 28 ? `${item.title.slice(0, 27)}…` : item.title;
+    const safeKey = String(item.refKey).slice(0, 40);
+    rows.push([
+      {
+        text: `🗑️ ${label}`,
+        callback_data: `del|${dateStr}|${safeKey}`,
+      },
+    ]);
+  }
+  return rows.length > 0 ? { inline_keyboard: rows } : undefined;
+}
+
 export function buildProgressBar(done, total, width = 10) {
   if (!total) return '░'.repeat(width);
   const filled = Math.round((done / total) * width);

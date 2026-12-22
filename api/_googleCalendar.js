@@ -345,3 +345,98 @@ export async function markCalendarEventStatus({ dateStr, refKey, status = 'done'
 
   return { synced: true, summary: newSummary, logLine };
 }
+
+/**
+ * Find an event on dateStr by refKey OR fuzzy title query.
+ */
+async function findEventOnDate({ dateStr, refKey, query }, token) {
+  const events = await listEventsForDate(dateStr, token);
+  if (refKey) {
+    if (refKey.startsWith('gcal:')) {
+      const evId = refKey.slice(5);
+      return events.find((e) => e.id === evId || e.id.startsWith(evId)) || null;
+    }
+    return (
+      events.find((e) => e?.extendedProperties?.private?.personalSchedulerId === refKey) || null
+    );
+  }
+  if (query) {
+    const q = query.toLowerCase().trim();
+    return (
+      events.find((e) => (e.summary || '').toLowerCase().includes(q)) || null
+    );
+  }
+  return null;
+}
+
+/**
+ * Delete a task/event instance on dateStr (for recurring fixed events, only deletes that single day's instance!).
+ */
+export async function deleteCalendarEvent({ dateStr, refKey, query }) {
+  if (!isGoogleCalendarConfigured()) {
+    return { deleted: false, reason: 'not_configured' };
+  }
+  const token = await getGoogleAccessToken();
+  const calId = encodeURIComponent(getCalendarId());
+  const target = await findEventOnDate({ dateStr, refKey, query }, token);
+  if (!target) {
+    return { deleted: false, reason: 'not_found' };
+  }
+  const url = `https://www.googleapis.com/calendar/v3/calendars/${calId}/events/${encodeURIComponent(target.id)}`;
+  const res = await fetch(url, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok && res.status !== 204 && res.status !== 410) {
+    throw new Error(`Failed to delete event (${res.status})`);
+  }
+  return { deleted: true, summary: target.summary || '(Untitled)' };
+}
+
+/**
+ * Update/reschedule or rename an event on dateStr (preserving duration when moving time).
+ */
+export async function updateCalendarEvent({ dateStr, query, newStartTime, newDateStr, newTitle }) {
+  if (!isGoogleCalendarConfigured()) {
+    return { updated: false, reason: 'not_configured' };
+  }
+  const token = await getGoogleAccessToken();
+  const calId = encodeURIComponent(getCalendarId());
+  const target = await findEventOnDate({ dateStr, query }, token);
+  if (!target) {
+    return { updated: false, reason: 'not_found' };
+  }
+
+  const patch = {};
+  if (newTitle) {
+    patch.summary = newTitle;
+  }
+
+  if (newStartTime || newDateStr) {
+    const targetDate = newDateStr || dateStr;
+    // Compute existing duration in minutes (default 30)
+    let durationMins = 30;
+    if (target.start?.dateTime && target.end?.dateTime) {
+      const diff = (new Date(target.end.dateTime) - new Date(target.start.dateTime)) / 60000;
+      if (diff > 0 && diff <= 720) durationMins = Math.round(diff);
+    }
+    const existingTime = target.start?.dateTime
+      ? getPhNowParts(new Date(target.start.dateTime)).timeStr
+      : '09:00';
+    const startTime = newStartTime || existingTime;
+    const endTime = addMinutesToTimeStr(startTime, durationMins);
+    patch.start = { dateTime: `${targetDate}T${startTime}:00+08:00`, timeZone: PERSONAL_TIMEZONE };
+    patch.end = { dateTime: `${targetDate}T${endTime}:00+08:00`, timeZone: PERSONAL_TIMEZONE };
+  }
+
+  const updated = await gcalFetch(
+    `/calendars/${calId}/events/${encodeURIComponent(target.id)}`,
+    { method: 'PATCH', body: patch, token }
+  );
+  return {
+    updated: true,
+    summary: updated.summary || target.summary,
+    startTime: newStartTime || (updated.start?.dateTime ? getPhNowParts(new Date(updated.start.dateTime)).timeStr : null),
+    dateStr: newDateStr || dateStr,
+  };
+}
