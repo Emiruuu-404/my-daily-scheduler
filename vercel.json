@@ -5,7 +5,10 @@
   "rewrites": [
     { "source": "/api/calendar-proxy/(.*)", "destination": "/api/calendar-proxy" },
     { "source": "/api/webdav-proxy/(.*)", "destination": "/api/webdav-proxy" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/api/telegram-remind", "destination": "/api/telegram-remind" },
+    { "source": "/api/telegram-bot", "destination": "/api/telegram-bot" },
+    { "source": "/api/google-calendar", "destination": "/api/google-calendar" },
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [
     {

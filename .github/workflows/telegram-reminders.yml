@@ -1,0 +1,20 @@
+name: Telegram Schedule Reminders (PH Time)
+
+on:
+  schedule:
+    # Runs every 15 minutes (24/7 free on GitHub Actions)
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Vercel Telegram Reminder Endpoint
+        run: |
+          if [ -z "${{ secrets.SCHEDULER_APP_URL }}" ]; then
+            echo "SCHEDULER_APP_URL secret is not set yet. Skipping."
+            exit 0
+          fi
+          curl -fsSL -X GET "${{ secrets.SCHEDULER_APP_URL }}/api/telegram-remind" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"

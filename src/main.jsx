@@ -7,6 +7,8 @@ import { buildApplicationMenuLabels } from './utils/applicationMenuLabels.js'
 import { installSubtleDigestShim } from './utils/sha256.js'
 import { markMilestone, startLongTaskObserver } from './utils/perfTrace.js'
 import { installTitleTooltips, shouldDrawTitleTooltips } from './utils/macTitleTooltips.js'
+import { seedPersonalScheduleIfNeeded } from './utils/seedPersonalSchedule.js'
+import PersonalSchedulerWidget from './components/PersonalSchedulerWidget.jsx'
 
 // The responsiveness trace (utils/perfTrace.js): watch for long tasks from
 // here, the buffered ones from before included, and note when the bundle ran.
@@ -111,6 +113,9 @@ class ErrorBoundary extends React.Component {
 // evaluate App's modules, and the app does not carry the headless root.
 async function mount() {
   const headless = isHeadlessRefresh()
+  if (!headless) {
+    seedPersonalScheduleIfNeeded()
+  }
   const { default: Root } = headless
     ? await import('./headless/HeadlessRefresh.jsx')
     : await import('./App.jsx')
@@ -118,6 +123,7 @@ async function mount() {
     <React.StrictMode>
       <ErrorBoundary>
         <Root />
+        {!headless && <PersonalSchedulerWidget />}
       </ErrorBoundary>
     </React.StrictMode>,
   )

@@ -42,7 +42,11 @@ playwright-report
 # Obsidian bridge plugin release bundles (attached to GitHub releases by hand)
 dayglance-obsidian-plugin/*.zip
 
-# Local release signing secrets — never commit
+# Local secrets — never commit
+.env
+.env.*
+!.env.example
+!.env.release.example
 .env.release
 *.p12
 
