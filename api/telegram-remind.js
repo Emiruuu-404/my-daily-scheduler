@@ -43,8 +43,10 @@ function extractEventStartMinutesPh(event) {
 function formatMinimalReminder(timeStr, title, leadMins) {
   const lead = leadMins >= 60 ? 'in 1 hr' : leadMins > 0 ? `in ${leadMins}m` : 'now';
   return [
-    `<code>${formatTime12h(timeStr)}</code>  ·  <i>${lead}</i>`,
-    `<b>${escapeHtml(title)}</b>`,
+    '🔔 <b>UPCOMING REMINDER</b>',
+    '━━━━━━━━━━━━━━━━━━',
+    `⏰ <b>Time:</b> ${formatTime12h(timeStr)} <i>(${lead})</i>`,
+    `📌 <b>Task:</b> ${escapeHtml(title)}`,
   ].join('\n');
 }
 

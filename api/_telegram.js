@@ -75,7 +75,7 @@ export function buildSingleTaskKeyboard(dateStr, refKey) {
   const safeKey = String(refKey).slice(0, 40);
   return {
     inline_keyboard: [
-      [{ text: '✓ Mark Done', callback_data: `done|${dateStr}|${safeKey}` }],
+      [{ text: '✅ Mark Done', callback_data: `done|${dateStr}|${safeKey}` }],
     ],
   };
 }
@@ -90,7 +90,7 @@ export function buildChecklistKeyboard(dateStr, items) {
     const safeKey = String(item.refKey).slice(0, 40);
     rows.push([
       {
-        text: `✓ ${label}`,
+        text: `✅ ${label}`,
         callback_data: `listdone|${dateStr}|${safeKey}`,
       },
     ]);

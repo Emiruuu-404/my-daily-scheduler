@@ -263,11 +263,16 @@ async function scheduleParsedTask(parsed, chatId, sourceLabel = 'Telegram') {
     notes: `Added via ${sourceLabel}`,
     remindBeforeMinutes: 60,
   });
-  const when = parsed.startTime
-    ? `<code>${parsed.dateStr}</code>  ·  <code>${formatTime12h(parsed.startTime)}</code>`
-    : `<code>${parsed.dateStr}</code>  ·  <i>All day</i>`;
+  const timeDisplay = parsed.startTime ? formatTime12h(parsed.startTime) : 'All day';
   await sendTelegramMessage(
-    `<b>✓ Scheduled</b>\n${when}\n▸ ${escapeHtml(parsed.title)}`,
+    [
+      '✅ <b>TASK SCHEDULED</b>',
+      '━━━━━━━━━━━━━━━━━━',
+      `📅 <b>Date:</b> ${parsed.dateStr}`,
+      `⏰ <b>Time:</b> ${timeDisplay}`,
+      `📌 <b>Task:</b> ${escapeHtml(parsed.title)}`,
+      ...(parsed.startTime ? ['🔔 <b>Reminder:</b> 1 hr before'] : []),
+    ].join('\n'),
     { chatId }
   );
 }
@@ -317,17 +322,24 @@ async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
     }
   }
 
+  const fixedRemaining = [];
+  const extraRemaining = [];
+
   for (const f of fixed) {
     const gcalMatch = calendarEvents.find(
       (ev) => ev?.extendedProperties?.private?.personalSchedulerId === f.id
     );
     const isDone = Boolean(gcalMatch && String(gcalMatch.summary || '').startsWith('✅'));
     if (!isDone) {
-      checklistItems.push({
+      const item = {
         refKey: f.id,
-        title: `${formatTime12h(f.startTime)} ${f.title}`,
+        timeLabel: formatTime12h(f.startTime),
+        name: f.title,
+        title: `${formatTime12h(f.startTime)} — ${f.title}`,
         done: false,
-      });
+      };
+      fixedRemaining.push(item);
+      checklistItems.push(item);
     }
   }
 
@@ -340,25 +352,40 @@ async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
     const dt = ev.start?.dateTime
       ? formatTime12h(getPhNowParts(new Date(ev.start.dateTime)).timeStr)
       : 'All day';
-    checklistItems.push({
+    const name = ev.summary || '(Untitled)';
+    const item = {
       refKey: `gcal:${String(ev.id).slice(0, 32)}`,
-      title: `${dt} ${ev.summary || '(Untitled)'}`,
+      timeLabel: dt,
+      name,
+      title: `${dt} — ${name}`,
       done: false,
-    });
+    };
+    extraRemaining.push(item);
+    checklistItems.push(item);
   }
 
   if (checklistItems.length === 0) {
-    await sendTelegramMessage(`<b>✓ All done</b>  ·  <code>${dateStr}</code>`, { chatId });
+    await sendTelegramMessage(`✨ <b>All tasks completed for ${dateStr}!</b>`, { chatId });
   } else {
-    const listLines = checklistItems.map((i) => `▸ ${escapeHtml(i.title)}`);
-    const body = [
-      `<b>Schedule</b>  ·  <code>${dateStr}</code>`,
-      '<code>────────────────────</code>',
-      ...listLines,
-      '',
-      '<i>Tap below when done:</i>',
-    ].join('\n');
-    await sendTelegramMessage(body, {
+    const sections = [
+      `📅 <b>SCHEDULE (${dateStr} · PH Time)</b>`,
+      '━━━━━━━━━━━━━━━━━━',
+    ];
+    if (fixedRemaining.length > 0) {
+      sections.push('', '🔁 <b>FIXED ROUTINE</b>');
+      for (const item of fixedRemaining) {
+        sections.push(`• <b>${item.timeLabel}</b> — ${escapeHtml(item.name)}`);
+      }
+    }
+    if (extraRemaining.length > 0) {
+      sections.push('', '📝 <b>EXTRA TASKS</b>');
+      for (const item of extraRemaining) {
+        sections.push(`• <b>${item.timeLabel}</b> — ${escapeHtml(item.name)}`);
+      }
+    }
+    sections.push('', '👇 <i>Tap a button below to mark Done:</i>');
+
+    await sendTelegramMessage(sections.join('\n'), {
       chatId,
       replyMarkup: buildChecklistKeyboard(dateStr, checklistItems),
     });
@@ -382,7 +409,7 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
   });
 
   if (taskEvents.length === 0) {
-    await sendTelegramMessage(`<b>History</b>  ·  <code>${startDate} → ${endDate}</code>\n<i>No logged tasks yet.</i>`, { chatId });
+    await sendTelegramMessage(`📊 <b>7-DAY TASK HISTORY</b>\n━━━━━━━━━━━━━━━━━━\n<i>No logged tasks from ${startDate} to ${endDate}.</i>`, { chatId });
     return;
   }
 
@@ -395,17 +422,20 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
     if (isDone) doneCount++;
 
     const rawStart = ev.start?.dateTime || ev.start?.date || endDate;
-    const dayKey = ev.start?.dateTime ? getPhNowParts(new Date(rawStart)).dateStr : rawStart.slice(0, 10);
+    const phStart = ev.start?.dateTime ? getPhNowParts(new Date(rawStart)) : null;
+    const dayKey = phStart ? phStart.dateStr : rawStart.slice(0, 10);
+    const timeLabel = phStart ? formatTime12h(phStart.timeStr) : 'All day';
     if (!byDate.has(dayKey)) byDate.set(dayKey, []);
-    byDate.get(dayKey).push({ summary, isDone });
+    byDate.get(dayKey).push({ summary, isDone, timeLabel });
   }
 
   const pct = Math.round((doneCount / taskEvents.length) * 100);
   const bar = buildProgressBar(doneCount, taskEvents.length, 10);
   const lines = [
-    `<b>7-Day History</b>  ·  <code>${startDate} → ${endDate}</code>`,
-    `<code>${bar}</code>  <b>${pct}%</b>  <i>(${doneCount}/${taskEvents.length})</i>`,
-    '<code>────────────────────</code>',
+    '📊 <b>7-DAY TASK HISTORY</b>',
+    '━━━━━━━━━━━━━━━━━━',
+    `🗓️ <b>Range:</b> ${startDate} → ${endDate}`,
+    `📈 <b>Progress:</b> <code>${bar}</code> <b>${pct}%</b> (${doneCount}/${taskEvents.length} Done)`,
   ];
 
   // Show newest days first (up to 7 days)
@@ -413,16 +443,15 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
   for (const d of sortedDates) {
     const dayItems = byDate.get(d);
     const dayDone = dayItems.filter((i) => i.isDone).length;
-    lines.push(`<b>${d}</b>  <i>(${dayDone}/${dayItems.length})</i>`);
+    lines.push('', `📆 <b>${d}</b> — <i>${dayDone}/${dayItems.length} Done</i>`);
     for (const item of dayItems) {
-      const icon = item.isDone ? '✓' : '○';
+      const icon = item.isDone ? '✅' : '⬜';
       const clean = item.summary.replace(/^✅\s*/, '');
-      lines.push(`  <code>${icon}</code> ${escapeHtml(clean)}`);
+      lines.push(`  ${icon} <b>${item.timeLabel}</b> — ${escapeHtml(clean)}`);
     }
-    lines.push('');
   }
 
-  await sendTelegramMessage(lines.join('\n').trim(), { chatId });
+  await sendTelegramMessage(lines.join('\n'), { chatId });
 }
 
 export default async function handler(req, res) {
