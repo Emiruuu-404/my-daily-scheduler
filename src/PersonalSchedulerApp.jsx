@@ -13,14 +13,14 @@ import {
   Dumbbell,
   Pill,
   Coffee,
-  Sparkles,
   Church,
   Calendar as CalendarIcon,
   History,
   X,
   CheckCircle2,
   AlertCircle,
-  Flame,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import {
   getPhNowParts,
@@ -101,100 +101,31 @@ function buildLocalFallbackTasks(dateStr) {
   }));
 }
 
-/**
- * Pick a rich category theme & icon for each task node on the Structured vertical spine.
- */
-function getTaskVisuals(task) {
+function getCategoryMeta(task) {
   const text = `${task.personalSchedulerId || ''} ${task.title || ''}`.toLowerCase();
   if (text.includes('wakeup') || text.includes('coffee') || text.includes('toothbrush')) {
-    return {
-      Icon: Coffee,
-      nodeBg: 'from-amber-400 to-orange-500',
-      nodeGlow: 'shadow-amber-500/35',
-      pillBg: 'bg-amber-500/12 text-amber-300 border-amber-400/25',
-      cardAccent: 'hover:border-amber-400/35',
-    };
+    return { Icon: Coffee, label: 'Morning', tintLight: 'text-amber-700', tintDark: 'text-amber-400' };
   }
   if (text.includes('supplement') || text.includes('creatine') || text.includes('fish oil')) {
-    return {
-      Icon: Pill,
-      nodeBg: 'from-emerald-400 to-teal-500',
-      nodeGlow: 'shadow-emerald-500/35',
-      pillBg: 'bg-emerald-500/12 text-emerald-300 border-emerald-400/25',
-      cardAccent: 'hover:border-emerald-400/35',
-    };
+    return { Icon: Pill, label: 'Health', tintLight: 'text-emerald-700', tintDark: 'text-emerald-400' };
   }
   if (text.includes('gym') || text.includes('workout')) {
-    return {
-      Icon: Dumbbell,
-      nodeBg: 'from-blue-400 to-indigo-500',
-      nodeGlow: 'shadow-blue-500/40',
-      pillBg: 'bg-blue-500/15 text-blue-300 border-blue-400/25',
-      cardAccent: 'hover:border-blue-400/40',
-    };
+    return { Icon: Dumbbell, label: 'Training', tintLight: 'text-blue-700', tintDark: 'text-blue-400' };
   }
   if (text.includes('mass') || text.includes('church')) {
-    return {
-      Icon: Church,
-      nodeBg: 'from-purple-400 to-fuchsia-500',
-      nodeGlow: 'shadow-purple-500/35',
-      pillBg: 'bg-purple-500/15 text-purple-300 border-purple-400/25',
-      cardAccent: 'hover:border-purple-400/40',
-    };
+    return { Icon: Church, label: 'Church', tintLight: 'text-violet-700', tintDark: 'text-violet-400' };
   }
-  return {
-    Icon: Sparkles,
-    nodeBg: 'from-sky-400 to-cyan-500',
-    nodeGlow: 'shadow-sky-500/35',
-    pillBg: 'bg-sky-500/12 text-sky-300 border-sky-400/25',
-    cardAccent: 'hover:border-sky-400/35',
-  };
-}
-
-function CircularProgressRing({ percentage = 0, size = 84, strokeWidth = 7 }) {
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const clamped = Math.max(0, Math.min(100, percentage));
-  const offset = circumference - (clamped / 100) * circumference;
-
-  return (
-    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
-      <svg width={size} height={size} className="-rotate-90 drop-shadow-[0_0_12px_rgba(59,130,246,0.35)]">
-        <defs>
-          <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stopColor="#60A5FA" />
-            <stop offset="100%" stopColor="#34D399" />
-          </linearGradient>
-        </defs>
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="rgba(255,255,255,0.08)"
-          strokeWidth={strokeWidth}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          fill="none"
-          stroke="url(#ringGrad)"
-          strokeWidth={strokeWidth}
-          strokeLinecap="round"
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          style={{ transition: 'stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1)' }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center tabular-nums">
-        <span className="text-xl font-bold text-white">{clamped}%</span>
-      </div>
-    </div>
-  );
+  return { Icon: Clock, label: 'Task', tintLight: 'text-stone-600', tintDark: 'text-zinc-400' };
 }
 
 export default function PersonalSchedulerApp() {
+  const [dark, setDark] = useState(() => {
+    try {
+      return window.localStorage.getItem('ps-theme') === 'dark';
+    } catch (_) {
+      return false;
+    }
+  });
   const [phNow, setPhNow] = useState(() => getPhNowParts());
   const [selectedDate, setSelectedDate] = useState(() => getPhNowParts().dateStr);
   const [activeTab, setActiveTab] = useState('schedule'); // 'schedule' | 'history'
@@ -215,11 +146,19 @@ export default function PersonalSchedulerApp() {
   const [editTitle, setEditTitle] = useState('');
   const [editTime, setEditTime] = useState('');
 
-  // Live PH clock tick every 15s
   useEffect(() => {
     const id = window.setInterval(() => setPhNow(getPhNowParts()), 15000);
     return () => window.clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('ps-theme', dark ? 'dark' : 'light');
+    } catch (_) {
+      // ignore
+    }
+    document.body.style.backgroundColor = dark ? '#111214' : '#F7F6F2';
+  }, [dark]);
 
   const showToast = useCallback((type, text) => {
     setToast({ type, text });
@@ -274,29 +213,7 @@ export default function PersonalSchedulerApp() {
   const weekDates = useMemo(() => getWeekDates(selectedDate), [selectedDate]);
   const selectedMeta = useMemo(() => getDateMeta(selectedDate), [selectedDate]);
   const doneCount = useMemo(() => tasks.filter((t) => t.isDone).length, [tasks]);
-  const dayPct = useMemo(
-    () => (tasks.length ? Math.round((doneCount / tasks.length) * 100) : 0),
-    [doneCount, tasks.length]
-  );
-
-  // Next upcoming task for the Bento Hero spotlight
-  const upNextTask = useMemo(() => {
-    const remaining = tasks.filter((t) => !t.isDone);
-    if (remaining.length === 0) return null;
-    if (selectedDate !== phNow.dateStr) return remaining[0];
-    return remaining.find((t) => t.sortMin >= phNow.minutesSinceMidnight) || remaining[0];
-  }, [tasks, selectedDate, phNow]);
-
-  const upNextCountdown = useMemo(() => {
-    if (!upNextTask || selectedDate !== phNow.dateStr || upNextTask.sortMin < 0) return null;
-    const diff = upNextTask.sortMin - phNow.minutesSinceMidnight;
-    if (diff <= 0) return 'Due now';
-    const hrs = Math.floor(diff / 60);
-    const mins = diff % 60;
-    if (hrs > 0 && mins > 0) return `in ${hrs}h ${mins}m`;
-    if (hrs > 0) return `in ${hrs}h`;
-    return `in ${mins}m`;
-  }, [upNextTask, selectedDate, phNow]);
+  const remainingCount = tasks.length - doneCount;
 
   async function handleQuickAdd(e) {
     e.preventDefault();
@@ -417,7 +334,7 @@ export default function PersonalSchedulerApp() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Sync failed');
-      showToast('ok', `Synced · ${data.created?.length || 0} new, ${data.skipped?.length || 0} up to date`);
+      showToast('ok', `Synced · ${data.created?.length || 0} new, ${data.skipped?.length || 0} current`);
       fetchDay(selectedDate);
       fetchHistory();
     } catch (err) {
@@ -441,25 +358,59 @@ export default function PersonalSchedulerApp() {
     }
   }
 
-  // Shared glass-depth card class (top specular bevel + layered shadow)
-  const bentoCard =
-    'relative overflow-hidden rounded-3xl border border-white/[0.08] bg-gradient-to-b from-white/[0.06] to-white/[0.02] shadow-[0_20px_50px_-20px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.09)] backdrop-blur-xl';
+  // Solid, real-material palette tokens (zero gradients, zero glows, zero glassmorphism)
+  const T = dark
+    ? {
+        canvas: 'bg-[#111214] text-[#F2F2F0]',
+        rail: 'bg-[#17181B] border-[#26282D]',
+        surface: 'bg-[#1A1C20] border-[#292B31] shadow-[0_1px_2px_rgba(0,0,0,0.4),0_8px_20px_-10px_rgba(0,0,0,0.6)]',
+        subtleBg: 'bg-[#22242A]',
+        border: 'border-[#26282D]',
+        divider: 'divide-[#24262C]',
+        textPrimary: 'text-[#F2F2F0]',
+        textSecondary: 'text-[#9C9EA6]',
+        textMuted: 'text-[#6E7078]',
+        rowHover: 'hover:bg-[#202228]',
+        inputBg: 'bg-[#141518] border-[#2C2E35] text-[#F2F2F0] placeholder-[#6A6C75]',
+        tabActive: 'bg-[#F2F2F0] text-[#111214]',
+        tabIdle: 'text-[#9C9EA6] hover:text-[#F2F2F0]',
+        dayActive: 'bg-[#1D4ED8] border-[#1D4ED8] text-white',
+        dayToday: 'bg-[#1E2433] border-[#3B5998] text-[#F2F2F0]',
+        dayIdle: 'bg-[#1A1C20] border-[#26282D] text-[#A2A4AC] hover:border-[#3A3D47] hover:text-white',
+      }
+    : {
+        canvas: 'bg-[#F7F6F2] text-[#161618]',
+        rail: 'bg-[#EFECE6] border-[#E2DED6]',
+        surface: 'bg-white border-[#E4E0D8] shadow-[0_1px_2px_rgba(22,22,24,0.04),0_8px_20px_-12px_rgba(22,22,24,0.08)]',
+        subtleBg: 'bg-[#F2EFE9]',
+        border: 'border-[#E4E0D8]',
+        divider: 'divide-[#ECE8E0]',
+        textPrimary: 'text-[#161618]',
+        textSecondary: 'text-[#5A5852]',
+        textMuted: 'text-[#8B877E]',
+        rowHover: 'hover:bg-[#FAF9F6]',
+        inputBg: 'bg-white border-[#D9D4CA] text-[#161618] placeholder-[#8E8A80]',
+        tabActive: 'bg-[#161618] text-white',
+        tabIdle: 'text-[#5A5852] hover:text-[#161618]',
+        dayActive: 'bg-[#1D4ED8] border-[#1D4ED8] text-white shadow-[0_2px_8px_rgba(29,78,216,0.22)]',
+        dayToday: 'bg-[#EEF2FF] border-[#93B4F5] text-[#161618]',
+        dayIdle: 'bg-white border-[#E4E0D8] text-[#5A5852] hover:border-[#C9C3B8] hover:text-[#161618]',
+      };
 
   return (
     <div
-      className="relative min-h-screen overflow-x-hidden bg-[#070A10] text-[#F3F6FA] antialiased selection:bg-blue-500/30"
+      className={`min-h-screen antialiased transition-colors duration-200 ${T.canvas}`}
       style={{ fontFamily: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" }}
     >
-      {/* Ambient Background Depth Lighting */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -left-28 -top-28 h-[420px] w-[420px] rounded-full bg-blue-600/20 blur-[120px]" />
-        <div className="absolute -right-24 top-10 h-[360px] w-[360px] rounded-full bg-rose-500/15 blur-[120px]" />
-        <div className="absolute bottom-0 left-1/3 h-[320px] w-[420px] rounded-full bg-indigo-600/10 blur-[130px]" />
-      </div>
-
-      {/* Floating Toast */}
+      {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-2xl border border-white/15 bg-[#121826]/95 px-4 py-3 text-sm font-medium text-white shadow-[0_16px_40px_rgba(0,0,0,0.75)] backdrop-blur-xl">
+        <div
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-lg border px-4 py-3 text-sm font-medium ${
+            dark
+              ? 'border-[#33363E] bg-[#1E2025] text-white shadow-[0_10px_28px_rgba(0,0,0,0.5)]'
+              : 'border-[#D9D4CA] bg-[#161618] text-white shadow-[0_10px_28px_rgba(22,22,24,0.22)]'
+          }`}
+        >
           {toast.type === 'ok' ? (
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
           ) : (
@@ -469,361 +420,328 @@ export default function PersonalSchedulerApp() {
         </div>
       )}
 
-      <div className="relative mx-auto max-w-5xl px-4 pb-20 pt-6 sm:px-6 sm:pt-9">
-        {/* Top Bar: Status + View Switcher + Quick Cloud Buttons */}
-        <header className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-            </span>
-            <span>{isLiveApi ? 'Live · Google Calendar & Telegram' : 'Local preview'}</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-              <button
-                type="button"
-                onClick={() => setActiveTab('schedule')}
-                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === 'schedule'
-                    ? 'bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-[0_4px_14px_rgba(37,99,235,0.45)]'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <CalendarIcon className="h-3.5 w-3.5" />
-                <span>Timeline</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('history');
-                  fetchHistory();
-                }}
-                className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-                  activeTab === 'history'
-                    ? 'bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-[0_4px_14px_rgba(37,99,235,0.45)]'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                <History className="h-3.5 w-3.5" />
-                <span>7-Day History</span>
-              </button>
+      {/* Two-Column Operating Shell: Left Navigation Rail + Main Timetable Stage */}
+      <div className="mx-auto flex min-h-screen max-w-6xl flex-col lg:flex-row">
+        {/* LEFT RAIL: Navigation, Live Clock, Milestone, Consistency, Controls */}
+        <aside className={`w-full shrink-0 border-b px-5 py-6 lg:w-72 lg:border-b-0 lg:border-r lg:px-6 lg:py-8 ${T.rail}`}>
+          <div className="flex items-center justify-between">
+            <div>
+              <span className="text-base font-bold tracking-tight">Daily Scheduler</span>
+              <div className={`mt-0.5 flex items-center gap-1.5 text-xs ${T.textSecondary}`}>
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                <span>{isLiveApi ? 'Calendar & Telegram' : 'Offline preview'}</span>
+              </div>
             </div>
 
             <button
               type="button"
+              onClick={() => setDark((v) => !v)}
+              aria-label="Toggle light or dark theme"
+              className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${T.border} ${
+                dark ? 'bg-[#22242A] text-amber-300 hover:bg-[#2B2E36]' : 'bg-white text-[#5A5852] hover:text-[#161618]'
+              }`}
+            >
+              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+
+          {/* Primary Navigation */}
+          <nav className="mt-6 flex gap-1.5 lg:flex-col">
+            <button
+              type="button"
+              onClick={() => setActiveTab('schedule')}
+              className={`flex flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition lg:flex-none ${
+                activeTab === 'schedule' ? T.tabActive : T.tabIdle
+              }`}
+            >
+              <CalendarIcon className="h-4 w-4" />
+              <span>Schedule</span>
+              <span className="ml-auto text-xs opacity-70 tabular-nums">{remainingCount}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('history');
+                fetchHistory();
+              }}
+              className={`flex flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition lg:flex-none ${
+                activeTab === 'history' ? T.tabActive : T.tabIdle
+              }`}
+            >
+              <History className="h-4 w-4" />
+              <span>7-day history</span>
+            </button>
+          </nav>
+
+          {/* Horizontal Rule */}
+          <hr className={`my-6 hidden lg:block ${T.border}`} />
+
+          {/* Secondary Info: Milestone + 7-Day Consistency (Flat editorial rows, zero nested cards) */}
+          <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:mt-0 lg:grid-cols-1">
+            {nextMilestone && (
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-400">
+                  <Heart className="h-3.5 w-3.5" />
+                  <span>{nextMilestone.label}</span>
+                </div>
+                <p className="mt-1 text-sm font-semibold tabular-nums">
+                  {nextMilestone.daysUntil === 0
+                    ? 'Today'
+                    : `${nextMilestone.daysUntil} days left`}
+                  <span className={`ml-1.5 font-normal ${T.textSecondary}`}>
+                    ({nextMilestone.dateStr})
+                  </span>
+                </p>
+                <p className={`mt-1 text-xs leading-relaxed ${T.textSecondary}`}>
+                  {nextMilestone.type === 'anniversary'
+                    ? 'Daily Telegram reminders Nov 4–10 at 9:00 AM.'
+                    : 'Daily Telegram reminders on the 9th & 10th at 9:00 AM.'}
+                </p>
+              </div>
+            )}
+
+            {historyData?.summary && (
+              <div>
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className={T.textSecondary}>Last 7 days</span>
+                  <span className="font-semibold tabular-nums">{historyData.summary.pct}%</span>
+                </div>
+                <div className={`mt-2 h-1.5 w-full overflow-hidden rounded-full ${dark ? 'bg-[#2A2D35]' : 'bg-[#DDD8CE]'}`}>
+                  <div
+                    className="h-full rounded-full bg-[#1D4ED8] transition-all duration-300"
+                    style={{ width: `${historyData.summary.pct}%` }}
+                  />
+                </div>
+                <div className={`mt-2.5 flex items-center justify-between text-xs tabular-nums ${T.textSecondary}`}>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Dumbbell className="h-3.5 w-3.5" />
+                    Gym {historyData.summary.gymDone}/{historyData.summary.gymTotal}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Pill className="h-3.5 w-3.5" />
+                    Supps {historyData.summary.suppDone}/{historyData.summary.suppTotal}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <hr className={`my-6 hidden lg:block ${T.border}`} />
+
+          {/* Controls */}
+          <div className="mt-5 flex gap-2 lg:mt-0 lg:flex-col">
+            <button
+              type="button"
               onClick={handleSyncFixed}
               disabled={Boolean(busyAction)}
-              title="Sync fixed routine to Google Calendar"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-slate-300 transition hover:border-blue-400/40 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+              className={`flex flex-1 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition lg:justify-start ${T.border} ${
+                dark ? 'bg-[#1F2127] text-[#E4E4E7] hover:bg-[#272A32]' : 'bg-white text-[#161618] hover:bg-[#F7F6F2]'
+              } disabled:opacity-50`}
             >
-              <RefreshCw className={`h-4 w-4 ${busyAction === 'sync' ? 'animate-spin text-blue-400' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${busyAction === 'sync' ? 'animate-spin' : ''}`} />
+              <span>Sync routine</span>
             </button>
             <button
               type="button"
               onClick={handleTestTelegram}
               disabled={Boolean(busyAction)}
-              title="Send test ping to Telegram"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-slate-300 transition hover:border-sky-400/40 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+              className={`flex flex-1 items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition lg:justify-start ${T.border} ${
+                dark ? 'bg-[#1F2127] text-[#E4E4E7] hover:bg-[#272A32]' : 'bg-white text-[#161618] hover:bg-[#F7F6F2]'
+              } disabled:opacity-50`}
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-3.5 w-3.5" />
+              <span>Test Telegram</span>
             </button>
           </div>
-        </header>
+        </aside>
 
-        {/* BENTO HERO ROW (3 Dimensional Widgets) */}
-        <section className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-12">
-          {/* Hero Widget 1: Live PH Clock + Up Next Spotlight */}
-          <div className={`${bentoCard} p-5 sm:p-6 md:col-span-6`}>
-            <div className="pointer-events-none absolute -right-10 -top-10 h-36 w-36 rounded-full bg-blue-500/20 blur-3xl" />
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-medium text-blue-300/90">
-                  {selectedMeta.readable} · PH Time
-                </p>
-                <h1 className="mt-1 text-3xl font-bold tracking-tight text-white tabular-nums sm:text-4xl">
-                  {formatTime12h(phNow.timeStr)}
-                </h1>
-              </div>
-              {selectedDate !== phNow.dateStr && (
+        {/* MAIN STAGE: Editorial Date Header + Week Selector + Swiss Timetable */}
+        <main className="min-w-0 flex-1 px-5 py-6 sm:px-8 lg:px-10 lg:py-9">
+          {/* Date Header */}
+          <div className="flex flex-wrap items-baseline justify-between gap-4">
+            <div>
+              <h1
+                className="text-3xl font-medium tracking-tight sm:text-4xl"
+                style={{ fontFamily: "'Newsreader', Georgia, serif" }}
+              >
+                {activeTab === 'schedule' ? selectedMeta.readable : '7-day history'}
+              </h1>
+              <p className={`mt-1 text-sm tabular-nums ${T.textSecondary}`}>
+                {activeTab === 'schedule'
+                  ? `${doneCount} of ${tasks.length} done · PH time now ${formatTime12h(phNow.timeStr)}`
+                  : historyData
+                    ? `${historyData.startDate} to ${historyData.endDate}`
+                    : 'Loading completion log…'}
+              </p>
+            </div>
+
+            {activeTab === 'schedule' && selectedDate !== phNow.dateStr && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(phNow.dateStr)}
+                className="rounded-lg border border-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] transition hover:bg-[#1D4ED8] hover:text-white"
+              >
+                Back to today
+              </button>
+            )}
+          </div>
+
+          {activeTab === 'schedule' ? (
+            <>
+              {/* Week Date Strip */}
+              <div className="mt-6 flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setSelectedDate(phNow.dateStr)}
-                  className="rounded-xl border border-blue-400/30 bg-blue-500/15 px-3 py-1.5 text-xs font-semibold text-blue-300 transition hover:bg-blue-500/25"
+                  onClick={() => setSelectedDate((d) => shiftDate(d, -7))}
+                  aria-label="Previous week"
+                  className={`flex h-11 w-9 shrink-0 items-center justify-center rounded-lg border transition ${T.dayIdle}`}
                 >
-                  Jump to Today
+                  <ChevronLeft className="h-4 w-4" />
                 </button>
-              )}
-            </div>
 
-            <div className="mt-5 rounded-2xl border border-white/[0.07] bg-black/25 p-3.5 shadow-[inset_0_2px_8px_rgba(0,0,0,0.35)]">
-              {upNextTask ? (
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 text-xs text-slate-400">
-                      <span className="font-semibold text-blue-400">Up next</span>
-                      <span>·</span>
-                      <span className="tabular-nums">{upNextTask.timeLabel}</span>
-                      {upNextCountdown && (
-                        <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[11px] font-semibold text-blue-300">
-                          {upNextCountdown}
+                <div className="grid flex-1 grid-cols-7 gap-1.5">
+                  {weekDates.map((dStr) => {
+                    const meta = getDateMeta(dStr);
+                    const isSelected = dStr === selectedDate;
+                    const isToday = dStr === phNow.dateStr;
+                    const isEleventh = meta.day === 11;
+                    return (
+                      <button
+                        key={dStr}
+                        type="button"
+                        onClick={() => setSelectedDate(dStr)}
+                        className={`flex flex-col items-center justify-center rounded-lg border py-2 transition tabular-nums ${
+                          isSelected ? T.dayActive : isToday ? T.dayToday : T.dayIdle
+                        }`}
+                      >
+                        <span className={`text-[11px] ${isSelected ? 'text-blue-100' : T.textMuted}`}>
+                          {meta.shortDay}
                         </span>
-                      )}
-                    </div>
-                    <p className="mt-1 truncate text-sm font-semibold text-white">
-                      {upNextTask.title}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleDone(upNextTask)}
-                    className="shrink-0 rounded-xl bg-gradient-to-b from-emerald-400 to-emerald-600 px-3 py-2 text-xs font-bold text-[#05120B] shadow-[0_6px_18px_rgba(16,185,129,0.35)] transition hover:brightness-110 active:scale-95"
-                  >
-                    Mark done
-                  </button>
+                        <span className="text-sm font-semibold">{meta.day}</span>
+                        {isEleventh && (
+                          <span
+                            className={`mt-0.5 h-1 w-1 rounded-full ${
+                              isSelected ? 'bg-white' : 'bg-rose-600'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-              ) : (
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
-                    <Check className="h-5 w-5 stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-semibold text-emerald-300">All caught up for {selectedMeta.shortDay}</p>
-                    <p className="text-xs text-slate-400">
-                      {doneCount} of {tasks.length} tasks completed today.
-                    </p>
-                  </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate((d) => shiftDate(d, 7))}
+                  aria-label="Next week"
+                  className={`flex h-11 w-9 shrink-0 items-center justify-center rounded-lg border transition ${T.dayIdle}`}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Milestone Notice (only on 9th, 10th, 11th, or Anniversary week) */}
+              {dayMilestone && (
+                <div
+                  className={`mt-5 flex items-center gap-2.5 rounded-lg border px-4 py-2.5 text-sm ${
+                    dark
+                      ? 'border-rose-900 bg-rose-950/40 text-rose-200'
+                      : 'border-rose-200 bg-rose-50 text-rose-900'
+                  }`}
+                >
+                  <Heart className="h-4 w-4 shrink-0 text-rose-600" />
+                  <span className="font-semibold">
+                    {dayMilestone.isToday
+                      ? `Happy ${dayMilestone.label}!`
+                      : dayMilestone.daysBefore === 1
+                        ? `Tomorrow is your ${dayMilestone.label}.`
+                        : `${dayMilestone.daysBefore} days until ${dayMilestone.label}.`}
+                  </span>
                 </div>
               )}
-            </div>
-          </div>
 
-          {/* Hero Widget 2: Circular Progress Ring + Habit Streaks */}
-          <div className={`${bentoCard} flex flex-col justify-between p-5 md:col-span-3`}>
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Daily progress</span>
-              <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-slate-300 tabular-nums">
-                {doneCount}/{tasks.length}
-              </span>
-            </div>
-
-            <div className="my-2 flex items-center justify-center">
-              <CircularProgressRing percentage={dayPct} size={88} strokeWidth={8} />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.03] py-1.5 text-xs">
-                <Dumbbell className="h-3.5 w-3.5 text-blue-400" />
-                <span className="font-semibold text-white tabular-nums">
-                  {historyData?.summary ? `${historyData.summary.gymDone}/${historyData.summary.gymTotal}` : '–'}
-                </span>
-              </div>
-              <div className="flex items-center justify-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.03] py-1.5 text-xs">
-                <Pill className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="font-semibold text-white tabular-nums">
-                  {historyData?.summary ? `${historyData.summary.suppDone}/${historyData.summary.suppTotal}` : '–'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Hero Widget 3: Monthsary / Anniversary Countdown Tile */}
-          <div className="relative overflow-hidden rounded-3xl border border-rose-400/20 bg-gradient-to-br from-rose-500/20 via-[#191220] to-[#0E121D] p-5 shadow-[0_20px_50px_-20px_rgba(244,63,94,0.28),inset_0_1px_0_rgba(255,255,255,0.12)] backdrop-blur-xl md:col-span-3">
-            <div className="pointer-events-none absolute -bottom-10 -right-10 h-32 w-32 rounded-full bg-rose-500/25 blur-2xl" />
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-rose-200/80">Next milestone</span>
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-rose-500/20 text-rose-300">
-                <Heart className="h-3.5 w-3.5 fill-rose-400/40" />
-              </div>
-            </div>
-
-            {nextMilestone ? (
-              <div className="mt-3">
-                <div className="flex items-baseline gap-1.5 tabular-nums">
-                  <span className="text-4xl font-extrabold tracking-tight text-white">
-                    {nextMilestone.daysUntil}
-                  </span>
-                  <span className="text-sm font-medium text-rose-200/80">
-                    {nextMilestone.daysUntil === 1 ? 'day left' : 'days left'}
-                  </span>
+              {/* Quick Add Input */}
+              <form onSubmit={handleQuickAdd} className="mt-6 flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Plus className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${T.textMuted}`} />
+                  <input
+                    type="text"
+                    value={quickInput}
+                    onChange={(e) => setQuickInput(e.target.value)}
+                    placeholder='Add a task — "5pm clean motor", "sa Friday 7pm dinner", "every 15th rent"'
+                    className={`w-full rounded-lg border py-2.5 pl-10 pr-4 text-sm transition focus:border-[#1D4ED8] focus:outline-none ${T.inputBg}`}
+                  />
                 </div>
-                <p className="mt-1 text-sm font-bold text-rose-100">{nextMilestone.label}</p>
-                <p className="mt-0.5 text-xs text-rose-200/65 tabular-nums">{nextMilestone.dateStr}</p>
-                <div className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-black/25 px-2.5 py-1 text-[11px] text-rose-200/85">
-                  <Flame className="h-3 w-3 text-rose-400" />
-                  <span>
-                    {nextMilestone.type === 'anniversary' ? '7-day daily alerts' : '2-day daily alerts'}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <p className="mt-4 text-sm text-rose-200/70">No upcoming milestone</p>
-            )}
-          </div>
-        </section>
+                <button
+                  type="submit"
+                  disabled={!quickInput.trim() || submitting}
+                  className="shrink-0 rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {submitting ? 'Adding…' : 'Add task'}
+                </button>
+              </form>
 
-        {/* SCHEDULE TAB: Week Strip + Quick Add + Structured Vertical Timeline Spine */}
-        {activeTab === 'schedule' ? (
-          <div className="mt-6 space-y-5">
-            {/* Week Strip */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedDate((d) => shiftDate(d, -7))}
-                aria-label="Previous week"
-                className="flex h-12 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04] text-slate-400 transition hover:border-white/20 hover:text-white"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-
-              <div className="grid flex-1 grid-cols-7 gap-1.5 sm:gap-2.5">
-                {weekDates.map((dStr) => {
-                  const meta = getDateMeta(dStr);
-                  const isSelected = dStr === selectedDate;
-                  const isToday = dStr === phNow.dateStr;
-                  const isEleventh = meta.day === 11;
-                  return (
-                    <button
-                      key={dStr}
-                      type="button"
-                      onClick={() => setSelectedDate(dStr)}
-                      className={`relative flex flex-col items-center justify-center rounded-2xl border py-2.5 transition duration-200 tabular-nums ${
-                        isSelected
-                          ? 'border-blue-400/60 bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-[0_10px_24px_-6px_rgba(37,99,235,0.65),inset_0_1px_0_rgba(255,255,255,0.3)] -translate-y-0.5'
-                          : isToday
-                            ? 'border-blue-400/35 bg-blue-500/10 text-white hover:bg-blue-500/20'
-                            : 'border-white/[0.06] bg-white/[0.03] text-slate-400 hover:border-white/15 hover:bg-white/[0.06] hover:text-white'
-                      }`}
-                    >
-                      <span className={`text-[11px] font-medium ${isSelected ? 'text-blue-100' : 'text-slate-500'}`}>
-                        {meta.shortDay}
-                      </span>
-                      <span className="mt-0.5 text-base font-bold">{meta.day}</span>
-                      {isEleventh && (
-                        <span
-                          className={`mt-0.5 h-1.5 w-1.5 rounded-full ${
-                            isSelected ? 'bg-white' : 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.9)]'
-                          }`}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setSelectedDate((d) => shiftDate(d, 7))}
-                aria-label="Next week"
-                className="flex h-12 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/[0.08] bg-white/[0.04] text-slate-400 transition hover:border-white/20 hover:text-white"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Day Milestone Callout */}
-            {dayMilestone && (
-              <div className="flex items-center gap-3 rounded-2xl border border-rose-400/30 bg-gradient-to-r from-rose-500/15 to-transparent px-4 py-3 text-sm text-rose-100">
-                <Heart className="h-4 w-4 shrink-0 fill-rose-400 text-rose-400" />
-                <span className="font-semibold">
-                  {dayMilestone.isToday
-                    ? `Happy ${dayMilestone.label}!`
-                    : dayMilestone.daysBefore === 1
-                      ? `Tomorrow is your ${dayMilestone.label}`
-                      : `${dayMilestone.daysBefore} days until ${dayMilestone.label}`}
-                </span>
-              </div>
-            )}
-
-            {/* Tactile Quick Add Command Bar */}
-            <form
-              onSubmit={handleQuickAdd}
-              className="flex items-center gap-2.5 rounded-2xl border border-white/[0.09] bg-white/[0.04] p-2 shadow-[0_14px_34px_-16px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl transition focus-within:border-blue-400/60 focus-within:shadow-[0_0_0_3px_rgba(59,130,246,0.18)]"
-            >
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-b from-blue-500/25 to-blue-600/10 text-blue-400 shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]">
-                <Plus className="h-4 w-4" />
-              </div>
-              <input
-                type="text"
-                value={quickInput}
-                onChange={(e) => setQuickInput(e.target.value)}
-                placeholder='Type naturally — "5pm clean motor", "sa Friday 7pm dinner", "every 15th rent"'
-                className="w-full bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
-              />
-              <button
-                type="submit"
-                disabled={!quickInput.trim() || submitting}
-                className="shrink-0 rounded-xl bg-gradient-to-b from-blue-500 to-blue-600 px-4 py-2.5 text-xs font-bold text-white shadow-[0_6px_18px_rgba(37,99,235,0.45),inset_0_1px_0_rgba(255,255,255,0.25)] transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {submitting ? 'Adding…' : 'Schedule'}
-              </button>
-            </form>
-
-            {/* STRUCTURED VERTICAL TIMELINE SPINE */}
-            <div className={`${bentoCard} p-5 sm:p-7`}>
-              {loadingDay ? (
-                <div className="space-y-4">
-                  {[1, 2, 3].map((n) => (
-                    <div key={n} className="h-20 animate-pulse rounded-2xl bg-white/[0.04]" />
-                  ))}
-                </div>
-              ) : tasks.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-14 text-center">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] text-slate-400">
-                    <Clock className="h-6 w-6" />
+              {/* SWISS TIMETABLE SHEET (Signature Move: crisp time column + vertical hairline + zero clutter) */}
+              <div className={`mt-6 overflow-hidden rounded-xl border ${T.surface}`}>
+                {loadingDay ? (
+                  <div className="space-y-3 p-5">
+                    {[1, 2, 3].map((n) => (
+                      <div key={n} className={`h-12 animate-pulse rounded-md ${T.subtleBg}`} />
+                    ))}
                   </div>
-                  <p className="mt-4 text-base font-semibold text-white">Open day ahead</p>
-                  <p className="mt-1 max-w-xs text-sm text-slate-400">
-                    Schedule something above or send a quick message to your Telegram bot.
-                  </p>
-                </div>
-              ) : (
-                <div className="relative pl-12 sm:pl-14">
-                  {/* Continuous Glowing Vertical Spine */}
-                  <div className="pointer-events-none absolute bottom-5 left-[21px] top-5 w-[2px] rounded-full bg-gradient-to-b from-amber-400/50 via-blue-500/50 to-indigo-500/20 sm:left-[23px]" />
-
-                  <ul className="space-y-4">
+                ) : tasks.length === 0 ? (
+                  <div className="px-6 py-14 text-center">
+                    <p className="text-sm font-semibold">Nothing scheduled for {selectedMeta.shortMonth} {selectedMeta.day}.</p>
+                    <p className={`mt-1 text-sm ${T.textSecondary}`}>
+                      Add a task above or message your Telegram bot to plot your day.
+                    </p>
+                  </div>
+                ) : (
+                  <ul className={`divide-y ${T.divider}`}>
                     {tasks.map((task) => {
-                      const { Icon, nodeBg, nodeGlow, pillBg, cardAccent } = getTaskVisuals(task);
                       const isEditing = editingId === task.id;
+                      const cat = getCategoryMeta(task);
+                      const CatIcon = cat.Icon;
 
                       return (
-                        <li key={task.id} className="relative">
-                          {/* Color-Coded Icon Bubble on the Spine */}
-                          <button
-                            type="button"
-                            onClick={() => handleToggleDone(task)}
-                            disabled={task.isDone}
-                            title={task.isDone ? 'Completed' : 'Tap to mark Done'}
-                            className={`absolute -left-12 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-2xl border transition duration-200 sm:-left-14 sm:h-12 sm:w-12 ${
-                              task.isDone
-                                ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.25)]'
-                                : `border-white/25 bg-gradient-to-br ${nodeBg} text-white shadow-lg ${nodeGlow} hover:scale-105 active:scale-95`
-                            }`}
-                          >
-                            {task.isDone ? (
-                              <Check className="h-5 w-5 stroke-[3]" />
-                            ) : (
-                              <Icon className="h-5 w-5" />
-                            )}
-                          </button>
-
-                          {/* Tactile Task Card */}
+                        <li
+                          key={task.id}
+                          className={`group flex items-stretch transition ${T.rowHover}`}
+                        >
+                          {/* Left Timetable Time Column */}
                           <div
-                            className={`group rounded-2xl border p-4 transition duration-200 ${
-                              task.isDone
-                                ? 'border-white/[0.05] bg-white/[0.02] opacity-75'
-                                : `border-white/[0.09] bg-gradient-to-r from-white/[0.055] to-white/[0.025] shadow-[0_12px_28px_-14px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.08)] hover:-translate-y-0.5 ${cardAccent}`
+                            className={`flex w-24 shrink-0 items-center justify-end border-r px-3.5 py-4 text-xs font-semibold tabular-nums sm:w-28 sm:px-4 ${T.border} ${
+                              task.isDone ? T.textMuted : T.textSecondary
                             }`}
                           >
+                            {task.timeLabel}
+                          </div>
+
+                          {/* Right Task Cell */}
+                          <div className="flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3.5 sm:px-5">
+                            <button
+                              type="button"
+                              onClick={() => handleToggleDone(task)}
+                              disabled={task.isDone}
+                              aria-label={`Mark ${task.title} done`}
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition ${
+                                task.isDone
+                                  ? 'border-emerald-700 bg-emerald-700 text-white'
+                                  : dark
+                                    ? 'border-[#454852] hover:border-[#1D4ED8]'
+                                    : 'border-[#C5BFB4] hover:border-[#1D4ED8]'
+                              }`}
+                            >
+                              {task.isDone && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                            </button>
+
                             {isEditing ? (
-                              <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex flex-1 flex-wrap items-center gap-2">
                                 <input
                                   type="time"
                                   value={editTime}
                                   onChange={(e) => setEditTime(e.target.value)}
-                                  className="rounded-xl border border-white/15 bg-black/40 px-3 py-1.5 text-xs text-white focus:border-blue-400 focus:outline-none"
+                                  className={`rounded-md border px-2.5 py-1 text-xs focus:border-[#1D4ED8] focus:outline-none ${T.inputBg}`}
                                 />
                                 <input
                                   type="text"
@@ -831,68 +749,51 @@ export default function PersonalSchedulerApp() {
                                   onChange={(e) => setEditTitle(e.target.value)}
                                   onKeyDown={(e) => e.key === 'Enter' && saveEdit(task)}
                                   autoFocus
-                                  className="min-w-[160px] flex-1 rounded-xl border border-white/15 bg-black/40 px-3 py-1.5 text-sm text-white focus:border-blue-400 focus:outline-none"
+                                  className={`min-w-[160px] flex-1 rounded-md border px-2.5 py-1 text-sm focus:border-[#1D4ED8] focus:outline-none ${T.inputBg}`}
                                 />
                                 <button
                                   type="button"
                                   onClick={() => saveEdit(task)}
-                                  className="rounded-xl bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-500"
+                                  className="rounded-md bg-[#1D4ED8] px-3 py-1 text-xs font-semibold text-white hover:bg-[#1E40AF]"
                                 >
                                   Save
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => setEditingId(null)}
-                                  className="rounded-xl p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                                  className={`rounded-md p-1 ${T.textSecondary}`}
                                 >
                                   <X className="h-4 w-4" />
                                 </button>
                               </div>
                             ) : (
-                              <div className="flex items-center justify-between gap-3">
+                              <>
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span
-                                      className={`inline-flex items-center rounded-lg border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
-                                        task.isDone
-                                          ? 'border-white/10 bg-white/[0.04] text-slate-500'
-                                          : pillBg
-                                      }`}
-                                    >
-                                      {task.timeLabel}
-                                    </span>
-                                    {task.isDone && (
-                                      <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-                                        <Check className="h-3 w-3" /> Done
-                                      </span>
-                                    )}
-                                  </div>
                                   <p
-                                    className={`mt-1.5 text-sm font-semibold sm:text-[15px] ${
-                                      task.isDone ? 'text-slate-500 line-through' : 'text-white'
+                                    className={`truncate text-sm font-medium sm:text-[15px] ${
+                                      task.isDone ? `line-through ${T.textMuted}` : T.textPrimary
                                     }`}
                                   >
                                     {task.title}
                                   </p>
                                 </div>
 
-                                {/* Actions */}
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  {!task.isDone && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleToggleDone(task)}
-                                      className="hidden rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20 sm:inline-flex"
-                                    >
-                                      Done
-                                    </button>
-                                  )}
+                                <span
+                                  className={`hidden items-center gap-1 text-xs sm:inline-flex ${
+                                    task.isDone ? T.textMuted : dark ? cat.tintDark : cat.tintLight
+                                  }`}
+                                >
+                                  <CatIcon className="h-3.5 w-3.5" />
+                                  <span>{cat.label}</span>
+                                </span>
+
+                                <div className="flex shrink-0 items-center gap-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
                                   {!task.isDone && (
                                     <button
                                       type="button"
                                       onClick={() => startEditing(task)}
                                       aria-label="Edit task"
-                                      className="rounded-xl p-2 text-slate-400 transition hover:bg-white/10 hover:text-white"
+                                      className={`rounded-md p-1.5 transition ${T.textMuted} hover:text-[#1D4ED8]`}
                                     >
                                       <Pencil className="h-3.5 w-3.5" />
                                     </button>
@@ -901,132 +802,119 @@ export default function PersonalSchedulerApp() {
                                     type="button"
                                     onClick={() => handleDelete(task)}
                                     aria-label="Delete task"
-                                    className="rounded-xl p-2 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-400"
+                                    className={`rounded-md p-1.5 transition ${T.textMuted} hover:text-rose-600`}
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
                                 </div>
-                              </div>
+                              </>
                             )}
                           </div>
                         </li>
                       );
                     })}
                   </ul>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          /* 7-DAY HISTORY VIEW */
-          <section className="mt-6 space-y-4">
-            {loadingHistory ? (
-              <div className={`${bentoCard} space-y-3 p-6`}>
-                {[1, 2, 3].map((n) => (
-                  <div key={n} className="h-16 animate-pulse rounded-2xl bg-white/[0.04]" />
-                ))}
+                )}
               </div>
-            ) : !historyData?.days?.length ? (
-              <div className={`${bentoCard} p-12 text-center text-sm text-slate-400`}>
-                No history records found yet.
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className={`${bentoCard} p-4`}>
-                    <span className="text-xs text-slate-400">7-day score</span>
-                    <p className="mt-1 text-2xl font-bold text-white tabular-nums">
-                      {historyData.summary.pct}%
-                    </p>
-                  </div>
-                  <div className={`${bentoCard} p-4`}>
-                    <span className="text-xs text-slate-400">Completed</span>
-                    <p className="mt-1 text-2xl font-bold text-emerald-400 tabular-nums">
-                      {historyData.summary.done}
-                    </p>
-                  </div>
-                  <div className={`${bentoCard} p-4`}>
-                    <span className="text-xs text-slate-400">Missed</span>
-                    <p className="mt-1 text-2xl font-bold text-rose-400 tabular-nums">
-                      {historyData.summary.missed}
-                    </p>
-                  </div>
-                  <div className={`${bentoCard} p-4`}>
-                    <span className="text-xs text-slate-400">Gym sessions</span>
-                    <p className="mt-1 text-2xl font-bold text-blue-400 tabular-nums">
-                      {historyData.summary.gymDone}/{historyData.summary.gymTotal}
-                    </p>
-                  </div>
+            </>
+          ) : (
+            /* 7-DAY HISTORY TABLE */
+            <section className="mt-6 space-y-6">
+              {loadingHistory ? (
+                <div className={`space-y-3 rounded-xl border p-5 ${T.surface}`}>
+                  {[1, 2, 3].map((n) => (
+                    <div key={n} className={`h-12 animate-pulse rounded-md ${T.subtleBg}`} />
+                  ))}
                 </div>
+              ) : !historyData?.days?.length ? (
+                <div className={`rounded-xl border p-10 text-center text-sm ${T.surface} ${T.textSecondary}`}>
+                  No history records found yet.
+                </div>
+              ) : (
+                <>
+                  {/* Clean Inline Summary Strip (no 4-box metric card slop) */}
+                  <div className={`flex flex-wrap items-center gap-x-8 gap-y-2 border-y py-3.5 text-sm tabular-nums ${T.border}`}>
+                    <div>
+                      <span className={T.textSecondary}>Completion </span>
+                      <span className="font-bold">{historyData.summary.pct}%</span>
+                    </div>
+                    <div>
+                      <span className={T.textSecondary}>Done </span>
+                      <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                        {historyData.summary.done}
+                      </span>
+                    </div>
+                    <div>
+                      <span className={T.textSecondary}>Missed </span>
+                      <span className="font-bold text-rose-700 dark:text-rose-400">
+                        {historyData.summary.missed}
+                      </span>
+                    </div>
+                    <div>
+                      <span className={T.textSecondary}>Gym </span>
+                      <span className="font-bold">
+                        {historyData.summary.gymDone}/{historyData.summary.gymTotal}
+                      </span>
+                    </div>
+                    <div>
+                      <span className={T.textSecondary}>Supplements </span>
+                      <span className="font-bold">
+                        {historyData.summary.suppDone}/{historyData.summary.suppTotal}
+                      </span>
+                    </div>
+                  </div>
 
-                <div className="space-y-3">
-                  {historyData.days.map((day) => {
-                    const meta = getDateMeta(day.dateStr);
-                    return (
-                      <div key={day.dateStr} className={bentoCard}>
-                        <div className="flex items-center justify-between border-b border-white/[0.07] px-5 py-3.5">
-                          <span className="text-sm font-bold text-white">
-                            {meta.readable}
-                            <span className="ml-2 text-xs font-normal text-slate-500 tabular-nums">
-                              {day.dateStr}
+                  {/* Per-Day Timetable Logs */}
+                  <div className="space-y-5">
+                    {historyData.days.map((day) => {
+                      const meta = getDateMeta(day.dateStr);
+                      return (
+                        <div key={day.dateStr} className={`overflow-hidden rounded-xl border ${T.surface}`}>
+                          <div className={`flex items-center justify-between border-b px-4 py-2.5 text-xs font-semibold ${T.border} ${T.subtleBg}`}>
+                            <span>
+                              {meta.readable}
+                              <span className={`ml-2 font-normal tabular-nums ${T.textMuted}`}>
+                                {day.dateStr}
+                              </span>
                             </span>
-                          </span>
-                          <span className="rounded-full bg-white/[0.05] px-2.5 py-0.5 text-xs font-semibold text-slate-300 tabular-nums">
-                            {day.done}/{day.total} done
-                          </span>
+                            <span className={`tabular-nums ${T.textSecondary}`}>
+                              {day.done}/{day.total} done
+                            </span>
+                          </div>
+                          <ul className={`divide-y ${T.divider}`}>
+                            {day.items.map((item) => (
+                              <li key={item.id} className="flex items-stretch text-sm">
+                                <div className={`flex w-24 shrink-0 items-center justify-end border-r px-3.5 py-2.5 text-xs tabular-nums ${T.border} ${T.textMuted}`}>
+                                  {item.timeLabel}
+                                </div>
+                                <div className="flex min-w-0 flex-1 items-center gap-3 px-4 py-2.5">
+                                  <span
+                                    className={`text-xs font-bold ${
+                                      item.state === 'done'
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : item.state === 'missed'
+                                          ? 'text-rose-700 dark:text-rose-400'
+                                          : 'text-amber-700 dark:text-amber-400'
+                                    }`}
+                                  >
+                                    {item.state === 'done' ? 'Done' : item.state === 'missed' ? 'Missed' : 'Upcoming'}
+                                  </span>
+                                  <span className={`truncate ${item.state === 'done' ? T.textSecondary : T.textPrimary}`}>
+                                    {item.title}
+                                  </span>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
                         </div>
-                        <ul className="divide-y divide-white/[0.05]">
-                          {day.items.map((item) => (
-                            <li
-                              key={item.id}
-                              className="flex items-center gap-3 px-5 py-3 text-sm"
-                            >
-                              <span
-                                className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                                  item.state === 'done'
-                                    ? 'bg-emerald-500/20 text-emerald-400'
-                                    : item.state === 'missed'
-                                      ? 'bg-rose-500/20 text-rose-400'
-                                      : 'bg-amber-500/20 text-amber-300'
-                                }`}
-                              >
-                                {item.state === 'done' ? '✓' : item.state === 'missed' ? '×' : '·'}
-                              </span>
-                              <span className="w-20 shrink-0 text-xs text-slate-400 tabular-nums">
-                                {item.timeLabel}
-                              </span>
-                              <span
-                                className={`flex-1 truncate font-medium ${
-                                  item.state === 'done'
-                                    ? 'text-slate-300'
-                                    : item.state === 'missed'
-                                      ? 'text-rose-200/80'
-                                      : 'text-white'
-                                }`}
-                              >
-                                {item.title}
-                              </span>
-                              {item.state === 'missed' && (
-                                <span className="rounded-lg bg-rose-500/15 px-2 py-0.5 text-xs font-semibold text-rose-300">
-                                  Missed
-                                </span>
-                              )}
-                              {item.state === 'upcoming' && (
-                                <span className="rounded-lg bg-amber-500/15 px-2 py-0.5 text-xs font-semibold text-amber-300">
-                                  Upcoming
-                                </span>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </section>
-        )}
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </section>
+          )}
+        </main>
       </div>
     </div>
   );
