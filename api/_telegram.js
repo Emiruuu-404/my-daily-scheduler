@@ -75,7 +75,7 @@ export function buildSingleTaskKeyboard(dateStr, refKey) {
   const safeKey = String(refKey).slice(0, 40);
   return {
     inline_keyboard: [
-      [{ text: '✅ Done', callback_data: `done|${dateStr}|${safeKey}` }],
+      [{ text: '✓ Mark Done', callback_data: `done|${dateStr}|${safeKey}` }],
     ],
   };
 }
@@ -86,16 +86,22 @@ export function buildSingleTaskKeyboard(dateStr, refKey) {
 export function buildChecklistKeyboard(dateStr, items) {
   const rows = [];
   for (const item of items.filter((i) => !i.done).slice(0, 10)) {
-    const label = item.title.length > 28 ? `${item.title.slice(0, 27)}…` : item.title;
+    const label = item.title.length > 30 ? `${item.title.slice(0, 29)}…` : item.title;
     const safeKey = String(item.refKey).slice(0, 40);
     rows.push([
       {
-        text: `✅ ${label}`,
+        text: `✓ ${label}`,
         callback_data: `listdone|${dateStr}|${safeKey}`,
       },
     ]);
   }
   return rows.length > 0 ? { inline_keyboard: rows } : undefined;
+}
+
+export function buildProgressBar(done, total, width = 10) {
+  if (!total) return '░'.repeat(width);
+  const filled = Math.round((done / total) * width);
+  return '█'.repeat(Math.min(width, filled)) + '░'.repeat(Math.max(0, width - filled));
 }
 
 export function escapeHtml(str = '') {
