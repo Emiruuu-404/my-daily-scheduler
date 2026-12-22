@@ -675,7 +675,7 @@ export default function PersonalSchedulerApp() {
                 <button
                   type="submit"
                   disabled={!quickInput.trim() || submitting}
-                  className="shrink-0 rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1E40AF] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="shrink-0 rounded-lg bg-[#1D4ED8] px-4 py-2.5 text-sm font-semibold text-white shadow-[0_1px_2px_rgba(29,78,216,0.3)] transition hover:bg-[#1E40AF] active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[#93B4F5] dark:disabled:bg-[#25355C] dark:disabled:text-[#7F9AD1]"
                 >
                   {submitting ? 'Adding…' : 'Add task'}
                 </button>
@@ -787,13 +787,41 @@ export default function PersonalSchedulerApp() {
                                   <span>{cat.label}</span>
                                 </span>
 
-                                <div className="flex shrink-0 items-center gap-1 opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100">
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {!task.isDone ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleToggleDone(task)}
+                                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-semibold transition active:scale-95 ${
+                                        dark
+                                          ? 'border-emerald-700/70 bg-emerald-950/60 text-emerald-300 hover:bg-emerald-900/70'
+                                          : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                                      }`}
+                                    >
+                                      <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                                      <span>Done</span>
+                                    </button>
+                                  ) : (
+                                    <span
+                                      className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium ${
+                                        dark ? 'text-emerald-400/80' : 'text-emerald-700'
+                                      }`}
+                                    >
+                                      <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+                                      <span>Done</span>
+                                    </span>
+                                  )}
                                   {!task.isDone && (
                                     <button
                                       type="button"
                                       onClick={() => startEditing(task)}
                                       aria-label="Edit task"
-                                      className={`rounded-md p-1.5 transition ${T.textMuted} hover:text-[#1D4ED8]`}
+                                      title="Edit task"
+                                      className={`rounded-md border p-1.5 transition ${
+                                        dark
+                                          ? 'border-[#2D3038] bg-[#22252C] text-[#A2A5AE] hover:border-[#3E424E] hover:text-white'
+                                          : 'border-[#E4E0D8] bg-[#FAF9F6] text-[#5A5852] hover:border-[#C9C3B8] hover:text-[#161618]'
+                                      }`}
                                     >
                                       <Pencil className="h-3.5 w-3.5" />
                                     </button>
@@ -802,7 +830,12 @@ export default function PersonalSchedulerApp() {
                                     type="button"
                                     onClick={() => handleDelete(task)}
                                     aria-label="Delete task"
-                                    className={`rounded-md p-1.5 transition ${T.textMuted} hover:text-rose-600`}
+                                    title="Delete task"
+                                    className={`rounded-md border p-1.5 transition ${
+                                      dark
+                                        ? 'border-[#2D3038] bg-[#22252C] text-[#A2A5AE] hover:border-rose-800 hover:bg-rose-950/50 hover:text-rose-400'
+                                        : 'border-[#E4E0D8] bg-[#FAF9F6] text-[#5A5852] hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700'
+                                    }`}
                                   >
                                     <Trash2 className="h-3.5 w-3.5" />
                                   </button>
