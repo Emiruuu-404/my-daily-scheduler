@@ -68,14 +68,30 @@ export async function deleteTelegramMessage(chatId, messageId) {
 }
 
 /**
- * Ultra-minimal 1-click Done button for single reminders.
+ * 1-click Done + Snooze 30m buttons for single reminder cards.
  * Tapping Done marks ✅ in Google Calendar and deletes the reminder message.
+ * Tapping Snooze schedules a 30m follow-up ping and deletes the current message.
  */
 export function buildSingleTaskKeyboard(dateStr, refKey) {
-  const safeKey = String(refKey).slice(0, 40);
+  const safeKey = String(refKey).slice(0, 38);
   return {
     inline_keyboard: [
-      [{ text: '✅ Mark Done', callback_data: `done|${dateStr}|${safeKey}` }],
+      [
+        { text: '✅ Mark Done', callback_data: `done|${dateStr}|${safeKey}` },
+        { text: '⏰ Snooze 30m', callback_data: `snooze|${dateStr}|${safeKey}` },
+      ],
+    ],
+  };
+}
+
+/**
+ * 1-tap Undo button on newly scheduled task confirmations.
+ */
+export function buildUndoKeyboard(dateStr, eventId) {
+  const safeKey = `gcal:${String(eventId).slice(0, 32)}`;
+  return {
+    inline_keyboard: [
+      [{ text: '🗑️ Undo', callback_data: `undo|${dateStr}|${safeKey}` }],
     ],
   };
 }

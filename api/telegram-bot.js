@@ -1,11 +1,12 @@
 /**
  * Vercel API Route: /api/telegram-bot
  *
- * Supports:
- *  - 1-click inline [ ✅ Done ] -> marks ✅ in Google Calendar & deletes the Telegram reminder
- *  - Natural text without /add (e.g., "2pm today clean motor", "bukas 9am dentist", "clean motor 2:30pm")
- *  - Telegram Voice Notes (requires free GEMINI_API_KEY in Vercel env vars)
- *  - Slash commands: /today, /add, /sync, /next, /help
+ * Full Telegram-First Personal Scheduler (PH Time · UTC+8):
+ *  - Natural Taglish/English Create: "2pm today clean motor", "sa Friday 7pm dinner", "Dec 28 2pm haircut", "in 2 hours drink water"
+ *  - Recurring Create: "every Friday 8am pay bills", "every 15th pay rent", "every day 7am stretch"
+ *  - Voice Notes: Gemini 2.5 Flash multimodal audio parser (requires free GEMINI_API_KEY)
+ *  - 1-Tap Undo on newly scheduled tasks + 1-Tap Done & Snooze 30m on reminders
+ *  - Full CRUD: /today, /edit (move/resched/rename), /delete (1-click 🗑️), /history (with Gym/Supplements streaks), /clear, /next, /sync
  */
 import {
   getPhNowParts,
@@ -20,6 +21,7 @@ import {
   deleteTelegramMessage,
   buildChecklistKeyboard,
   buildDeleteKeyboard,
+  buildUndoKeyboard,
   buildProgressBar,
   escapeHtml,
 } from './_telegram.js';
@@ -32,77 +34,15 @@ import {
   markCalendarEventStatus,
   deleteCalendarEvent,
   updateCalendarEvent,
+  scheduleSnoozeFollowUp,
 } from './_googleCalendar.js';
+import {
+  shiftPhDate,
+  extractTimeFromStr,
+  detectNaturalIntent,
+  parseNaturalSchedule,
+} from './_nlp.js';
 
-function shiftPhDate(phNow, daysDelta) {
-  const dt = new Date(Date.UTC(phNow.year, phNow.month - 1, phNow.day + daysDelta));
-  const pad = (v) => String(v).padStart(2, '0');
-  return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
-}
-
-/**
- * Fast local natural-language parser (works with ZERO API keys).
- * Handles:
- *  - "2pm today clean motor"
- *  - "today 2:30pm clean motor"
- *  - "bukas 9am dentist" / "tomorrow 9am dentist"
- *  - "clean motor at 2pm" / "14:00 clean motor"
- */
-function parseNaturalTextLocal(rawInput, phNow) {
-  let text = rawInput.replace(/^\/add(@\w+)?\s*/i, '').trim();
-  if (!text) return null;
-
-  let dateStr = phNow.dateStr;
-
-  // Detect relative day keywords (English & Tagalog)
-  if (/\b(tomorrow|bukas|tmrw|tom)\b/i.test(text)) {
-    dateStr = shiftPhDate(phNow, 1);
-    text = text.replace(/\b(tomorrow|bukas|tmrw|tom)\b/gi, ' ');
-  } else if (/\b(today|ngayon|mamaya)\b/i.test(text)) {
-    dateStr = phNow.dateStr;
-    text = text.replace(/\b(today|ngayon|mamaya)\b/gi, ' ');
-  }
-
-  // Detect explicit YYYY-MM-DD
-  const isoMatch = text.match(/\b(\d{4}-\d{2}-\d{2})\b/);
-  if (isoMatch) {
-    dateStr = isoMatch[1];
-    text = text.replace(isoMatch[0], ' ');
-  }
-
-  // Detect 12h time (e.g., "2pm", "2:30 pm", "at 9am", "ng 5pm")
-  let startTime = null;
-  const m12 = text.match(/(?:\b(?:at|sa|ng)\s+)?\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
-  if (m12) {
-    let h = Number(m12[1]);
-    const m = Number(m12[2] || 0);
-    const mer = m12[3].toLowerCase();
-    if (mer === 'pm' && h < 12) h += 12;
-    if (mer === 'am' && h === 12) h = 0;
-    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-      startTime = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-      text = text.replace(m12[0], ' ');
-    }
-  } else {
-    // Detect 24h time (e.g., "14:30")
-    const m24 = text.match(/(?:\b(?:at|sa|ng)\s+)?\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-    if (m24) {
-      startTime = `${String(Number(m24[1])).padStart(2, '0')}:${m24[2]}`;
-      text = text.replace(m24[0], ' ');
-    }
-  }
-
-  const title = text.replace(/\s+/g, ' ').replace(/^[-,:.\s]+|[-,:.\s]+$/g, '').trim();
-  if (!title) return null;
-
-  // Capitalize first letter nicely
-  const cleanTitle = title.charAt(0).toUpperCase() + title.slice(1);
-  return { title: cleanTitle, dateStr, startTime, duration: 30 };
-}
-
-/**
- * Gemini 2.5 Flash multimodal parser for Telegram Voice Notes (and complex Taglish text).
- */
 async function parseWithGemini({ text, audioBase64, mimeType, phNow }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
@@ -111,7 +51,7 @@ async function parseWithGemini({ text, audioBase64, mimeType, phNow }) {
     `Current Philippine Time (Asia/Manila, UTC+8): ${phNow.dateStr} ${phNow.timeStr}.`,
     'Extract the scheduled task from the user message or voice note (English or Tagalog/Taglish).',
     'Return ONLY valid JSON with no markdown fences:',
-    '{"title":"Short clean task title","dateStr":"YYYY-MM-DD","startTime":"HH:MM or null","duration":30}',
+    '{"title":"Short clean task title","dateStr":"YYYY-MM-DD","startTime":"HH:MM or null","duration":30,"recurrenceRule":"RRULE:... or null"}',
   ].join('\n');
 
   const parts = [{ text: prompt }];
@@ -144,11 +84,17 @@ async function parseWithGemini({ text, audioBase64, mimeType, phNow }) {
   try {
     const parsed = JSON.parse(raw);
     if (!parsed?.title) return null;
+    const rule =
+      typeof parsed.recurrenceRule === 'string' && parsed.recurrenceRule.startsWith('RRULE:')
+        ? [parsed.recurrenceRule]
+        : null;
     return {
       title: String(parsed.title).trim(),
       dateStr: /^\d{4}-\d{2}-\d{2}$/.test(parsed.dateStr || '') ? parsed.dateStr : phNow.dateStr,
       startTime: /^\d{2}:\d{2}$/.test(parsed.startTime || '') ? parsed.startTime : null,
       duration: Number(parsed.duration) || 30,
+      recurrenceRules: rule,
+      recurrenceLabel: rule ? 'Recurring' : null,
     };
   } catch (_) {
     return null;
@@ -203,20 +149,42 @@ async function handleCallbackQuery(callbackQuery, allowedChatId) {
   const refKey = rest.join('|');
   const phNow = getPhNowParts();
 
-  let gcalNote = '';
-  try {
-    const gcalRes = await markCalendarEventStatus({
-      dateStr: dateStr || phNow.dateStr,
-      refKey,
-      status: action === 'skip' ? 'skip' : 'done',
-    });
-    if (gcalRes.synced) {
-      gcalNote = ' · Synced to Google Calendar';
+  // 1-tap Undo on newly created task confirmation
+  if (action === 'undo') {
+    try {
+      await deleteCalendarEvent({ dateStr: dateStr || phNow.dateStr, refKey });
+    } catch (err) {
+      console.error('Undo delete failed:', err.message);
     }
-  } catch (err) {
-    console.error('Failed to update Google Calendar on callback:', err.message);
+    await answerCallbackQuery(callbackQuery.id, 'Undone & removed from Calendar! 🗑️');
+    try {
+      await deleteTelegramMessage(chatId, messageId);
+    } catch (_) {
+      await editTelegramMessage(chatId, messageId, '🗑️ Undone.');
+    }
+    return;
   }
 
+  // 1-tap Snooze 30m on reminder cards
+  if (action === 'snooze') {
+    const rawMsgText = callbackQuery.message?.text || 'Reminder';
+    try {
+      const snoozed = await scheduleSnoozeFollowUp({ title: rawMsgText, snoozeMinutes: 30 });
+      const when = snoozed.scheduled ? ` (${formatTime12h(snoozed.startTime)})` : '';
+      await answerCallbackQuery(callbackQuery.id, `Snoozed +30m${when} ⏰`);
+    } catch (err) {
+      console.error('Snooze failed:', err.message);
+      await answerCallbackQuery(callbackQuery.id, 'Snooze failed.');
+    }
+    try {
+      await deleteTelegramMessage(chatId, messageId);
+    } catch (_) {
+      await editTelegramMessage(chatId, messageId, '⏰ Snoozed +30m');
+    }
+    return;
+  }
+
+  // 1-tap Delete from /delete menu
   if (action === 'del') {
     let delNote = 'Deleted! 🗑️';
     try {
@@ -244,6 +212,21 @@ async function handleCallbackQuery(callbackQuery, allowedChatId) {
       });
     }
     return;
+  }
+
+  // Done / Skip -> syncs ✅ + exact PH timestamp to Google Calendar
+  let gcalNote = '';
+  try {
+    const gcalRes = await markCalendarEventStatus({
+      dateStr: dateStr || phNow.dateStr,
+      refKey,
+      status: action === 'skip' ? 'skip' : 'done',
+    });
+    if (gcalRes.synced) {
+      gcalNote = ' · Synced to Google Calendar';
+    }
+  } catch (err) {
+    console.error('Failed to update Google Calendar on callback:', err.message);
   }
 
   if (action === 'done' || action === 'skip') {
@@ -286,74 +269,36 @@ async function scheduleParsedTask(parsed, chatId, sourceLabel = 'Telegram') {
     await sendTelegramMessage('⚠️ Google Calendar is not configured yet.', { chatId });
     return;
   }
-  await createCalendarEvent({
+  const created = await createCalendarEvent({
     title: parsed.title,
     dateStr: parsed.dateStr,
     startTime: parsed.startTime || '09:00',
     duration: parsed.duration || 30,
     isAllDay: !parsed.startTime,
+    recurrenceRules: parsed.recurrenceRules || null,
     notes: `Added via ${sourceLabel}`,
     remindBeforeMinutes: 60,
   });
+
   const timeDisplay = parsed.startTime ? formatTime12h(parsed.startTime) : 'All day';
-  await sendTelegramMessage(
-    [
-      '✅ <b>TASK SCHEDULED</b>',
-      '━━━━━━━━━━━━━━━━━━',
-      `📅 <b>Date:</b> ${parsed.dateStr}`,
-      `⏰ <b>Time:</b> ${timeDisplay}`,
-      `📌 <b>Task:</b> ${escapeHtml(parsed.title)}`,
-      ...(parsed.startTime ? ['🔔 <b>Reminder:</b> 1 hr before'] : []),
-    ].join('\n'),
-    { chatId }
-  );
-}
-
-function detectNaturalIntent(text) {
-  const lower = text.toLowerCase().trim();
-
-  // Asking about today's or tomorrow's schedule (English & Taglish)
-  if (
-    /\b(schedule|sched|tasks?|agenda|gagawin|ganap|list)\b/.test(lower) &&
-    (/\b(what|whats|what's|show|list|check|view|get|my|ano|anong|meron|today|ngayon|tomorrow|bukas)\b/.test(lower) ||
-      lower.endsWith('?'))
-  ) {
-    const isTomorrow = /\b(tomorrow|bukas|tmrw|tom)\b/.test(lower);
-    return { type: 'show_schedule', dayOffset: isTomorrow ? 1 : 0 };
+  const lines = [
+    '✅ <b>TASK SCHEDULED</b>',
+    '━━━━━━━━━━━━━━━━━━',
+    `📅 <b>Date:</b> ${parsed.dateStr}`,
+    `⏰ <b>Time:</b> ${timeDisplay}`,
+    `📌 <b>Task:</b> ${escapeHtml(parsed.title)}`,
+  ];
+  if (parsed.recurrenceLabel) {
+    lines.push(`🔁 <b>Repeat:</b> ${escapeHtml(parsed.recurrenceLabel)}`);
+  }
+  if (parsed.startTime) {
+    lines.push('🔔 <b>Reminder:</b> 1 hr before');
   }
 
-  // Natural delete / cancel intent: "delete clean motor", "cancel gym today"
-  if (/^(delete|remove|cancel|del)\s+.+/i.test(lower)) {
-    return { type: 'delete_natural' };
-  }
-
-  // Natural edit / reschedule / rename intent: "move gym to 6pm", "resched clean motor to 4pm", "rename clean motor to wash bike"
-  if (/^(move|resched|reschedule|edit|change|rename)\s+.+\s+(to|sa)\s+.+/i.test(lower)) {
-    return { type: 'edit_natural' };
-  }
-
-  // Clear Telegram chat messages (never touches Google Calendar history!)
-  if (/^(clear|clean)\s*(all|chat|chats|messages|screen)?$/i.test(lower)) {
-    return { type: 'clear' };
-  }
-
-  // Asking about history / logs / weekly stats
-  if (/\b(history|logs?|stats?|report|completed|natapos)\b/.test(lower)) {
-    return { type: 'history' };
-  }
-
-  // Asking about monthsary / anniversary
-  if (/\b(monthsary|montsary|anniversary|anniv)\b/.test(lower) && (/\b(next|when|kailan|kelan|what|check|show)\b/.test(lower) || lower.endsWith('?'))) {
-    return { type: 'next_milestone' };
-  }
-
-  // Any other question (ends with ? or starts with question words) without an explicit time -> never schedule as a task
-  const hasTime = /\b\d{1,2}(:\d{2})?\s*(am|pm)\b|\b([01]?\d|2[0-3]):[0-5]\d\b/i.test(lower);
-  if (!hasTime && (lower.endsWith('?') || /^(what|what's|whats|when|where|how|who|why|ano|anong|kailan|kelan|paano|show|list)\b/i.test(lower))) {
-    return { type: 'help' };
-  }
-
-  return { type: 'schedule' };
+  await sendTelegramMessage(lines.join('\n'), {
+    chatId,
+    replyMarkup: created?.id ? buildUndoKeyboard(parsed.dateStr, created.id) : undefined,
+  });
 }
 
 async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
@@ -376,39 +321,40 @@ async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
     const isDone = Boolean(gcalMatch && String(gcalMatch.summary || '').startsWith('✅'));
     if (!isDone) {
       const [h, m] = f.startTime.split(':').map(Number);
-      const item = {
+      checklistItems.push({
         refKey: f.id,
         timeLabel: formatTime12h(f.startTime),
         name: f.title,
         title: `${formatTime12h(f.startTime)} — ${f.title}`,
         sortMin: h * 60 + m,
         done: false,
-      };
-      checklistItems.push(item);
+      });
     }
   }
 
   const fixedIds = new Set(fixed.map((f) => f.id));
-  const extra = calendarEvents.filter(
-    (ev) => !fixedIds.has(ev?.extendedProperties?.private?.personalSchedulerId)
-  );
+  const extra = calendarEvents.filter((ev) => {
+    const priv = ev?.extendedProperties?.private || {};
+    if (fixedIds.has(priv.personalSchedulerId)) return false;
+    if (priv.snoozeReminder === 'true') return false;
+    return true;
+  });
+
   for (const ev of extra) {
     if (String(ev.summary || '').startsWith('✅')) continue;
     const phStart = ev.start?.dateTime ? getPhNowParts(new Date(ev.start.dateTime)) : null;
     const dt = phStart ? formatTime12h(phStart.timeStr) : 'All day';
     const name = ev.summary || '(Untitled)';
-    const item = {
+    checklistItems.push({
       refKey: `gcal:${String(ev.id).slice(0, 32)}`,
       timeLabel: dt,
       name,
       title: `${dt} — ${name}`,
       sortMin: phStart ? phStart.minutesSinceMidnight : -1,
       done: false,
-    };
-    checklistItems.push(item);
+    });
   }
 
-  // Sort all remaining items chronologically by time
   checklistItems.sort((a, b) => (a.sortMin ?? 9999) - (b.sortMin ?? 9999));
 
   if (checklistItems.length === 0) {
@@ -441,19 +387,28 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
   const endDate = phNow.dateStr;
   const events = await listEventsInRange(startDate, endDate);
 
-  // Exclude milestone banners from task completion stats
+  // Exclude milestone banners and temporary snooze pings
   const taskEvents = events.filter((ev) => {
-    const psId = ev?.extendedProperties?.private?.personalSchedulerId || '';
-    return !psId.startsWith('milestone-');
+    const priv = ev?.extendedProperties?.private || {};
+    if ((priv.personalSchedulerId || '').startsWith('milestone-')) return false;
+    if (priv.snoozeReminder === 'true') return false;
+    return true;
   });
 
   if (taskEvents.length === 0) {
-    await sendTelegramMessage(`📊 <b>7-DAY TASK HISTORY</b>\n━━━━━━━━━━━━━━━━━━\n<i>No logged tasks from ${startDate} to ${endDate}.</i>`, { chatId });
+    await sendTelegramMessage(
+      `📊 <b>7-DAY TASK HISTORY</b>\n━━━━━━━━━━━━━━━━━━\n<i>No logged tasks from ${startDate} to ${endDate}.</i>`,
+      { chatId }
+    );
     return;
   }
 
   let doneCount = 0;
   let missedCount = 0;
+  let gymDone = 0;
+  let gymTotal = 0;
+  let suppDone = 0;
+  let suppTotal = 0;
   const nowMs = Date.now();
   const byDate = new Map();
 
@@ -468,7 +423,6 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
     const dayKey = phStart ? phStart.dateStr : rawStart.slice(0, 10);
     const timeLabel = phStart ? formatTime12h(phStart.timeStr) : 'All day';
 
-    // Determine if past end time (Missed) vs still ahead (Upcoming)
     const endMs = ev.end?.dateTime
       ? new Date(rawEnd).getTime()
       : new Date(`${dayKey}T23:59:59+08:00`).getTime();
@@ -485,6 +439,16 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
       missedCount++;
     }
 
+    const psId = ev?.extendedProperties?.private?.personalSchedulerId || '';
+    if (psId === 'fixed-gym-mtwfs' || /\bgym\b/i.test(summary)) {
+      gymTotal++;
+      if (isDone) gymDone++;
+    }
+    if (psId === 'fixed-supplements' || /\b(creatine|fish oil)\b/i.test(summary)) {
+      suppTotal++;
+      if (isDone) suppDone++;
+    }
+
     if (!byDate.has(dayKey)) byDate.set(dayKey, []);
     byDate.get(dayKey).push({ summary, state, timeLabel });
   }
@@ -498,7 +462,13 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
     `📈 <b>Progress:</b> <code>${bar}</code> <b>${pct}%</b> (${doneCount}/${taskEvents.length} Done${missedCount > 0 ? ` · ${missedCount} Missed` : ''})`,
   ];
 
-  // Show newest days first (up to 7 days)
+  const streakParts = [];
+  if (gymTotal > 0) streakParts.push(`🏋️ Gym: <b>${gymDone}/${gymTotal}</b>`);
+  if (suppTotal > 0) streakParts.push(`💊 Supplements: <b>${suppDone}/${suppTotal}</b>`);
+  if (streakParts.length > 0) {
+    lines.push(`🔥 <b>Streaks:</b> ${streakParts.join('  ·  ')}`);
+  }
+
   const sortedDates = [...byDate.keys()].sort((a, b) => (a < b ? 1 : -1));
   for (const d of sortedDates) {
     const dayItems = byDate.get(d);
@@ -528,33 +498,12 @@ async function clearRecentChat(chatId, latestMessageId, maxBack = 60) {
   for (let id = latestMessageId; id >= startId; id--) {
     ids.push(id);
   }
-  // Delete in parallel batches of 15 for speed (Telegram only deletes messages < 48h old)
   const batchSize = 15;
   for (let i = 0; i < ids.length; i += batchSize) {
     const chunk = ids.slice(i, i + batchSize);
     await Promise.allSettled(chunk.map((id) => deleteTelegramMessage(chatId, id)));
   }
-  // Leave 1 clean anchor message so the chat stays visible at the top of Telegram's chat list
   await sendTelegramMessage('🧹 <b>Chat cleared</b> · /today · /history', { chatId });
-}
-
-function extractTimeFromStr(str) {
-  const m12 = str.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/i);
-  if (m12) {
-    let h = Number(m12[1]);
-    const m = Number(m12[2] || 0);
-    const mer = m12[3].toLowerCase();
-    if (mer === 'pm' && h < 12) h += 12;
-    if (mer === 'am' && h === 12) h = 0;
-    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-    }
-  }
-  const m24 = str.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-  if (m24) {
-    return `${String(Number(m24[1])).padStart(2, '0')}:${m24[2]}`;
-  }
-  return null;
 }
 
 async function sendDeleteMenu(dateStr, chatId) {
@@ -564,7 +513,12 @@ async function sendDeleteMenu(dateStr, chatId) {
   }
   const events = await listEventsForDate(dateStr);
   const items = events
-    .filter((ev) => !(ev?.extendedProperties?.private?.personalSchedulerId || '').startsWith('milestone-'))
+    .filter((ev) => {
+      const priv = ev?.extendedProperties?.private || {};
+      if ((priv.personalSchedulerId || '').startsWith('milestone-')) return false;
+      if (priv.snoozeReminder === 'true') return false;
+      return true;
+    })
     .map((ev) => {
       const phStart = ev.start?.dateTime ? getPhNowParts(new Date(ev.start.dateTime)) : null;
       const dt = phStart ? formatTime12h(phStart.timeStr) : 'All day';
@@ -613,13 +567,15 @@ async function handleEditCommand(rawText, phNow, chatId) {
   const newStartTime = isRename ? null : extractTimeFromStr(targetVal);
   const isTargetTomorrow = /\b(tomorrow|bukas|tmrw|tom)\b/i.test(targetVal);
   const newDateStr = isTargetTomorrow ? shiftPhDate(phNow, 1) : null;
-  const newTitle = !newStartTime && !newDateStr
-    ? targetVal.charAt(0).toUpperCase() + targetVal.slice(1)
-    : null;
+  const newTitle =
+    !newStartTime && !newDateStr ? targetVal.charAt(0).toUpperCase() + targetVal.slice(1) : null;
 
   const res = await updateCalendarEvent({ dateStr, query, newStartTime, newDateStr, newTitle });
   if (!res.updated) {
-    await sendTelegramMessage(`❌ Could not find task matching "<b>${escapeHtml(query)}</b>" on ${dateStr}.`, { chatId });
+    await sendTelegramMessage(
+      `❌ Could not find task matching "<b>${escapeHtml(query)}</b>" on ${dateStr}.`,
+      { chatId }
+    );
     return;
   }
 
@@ -636,7 +592,10 @@ async function handleEditCommand(rawText, phNow, chatId) {
 }
 
 async function handleDeleteNatural(rawText, phNow, chatId) {
-  let query = rawText.replace(/^\/delete(@\w+)?\s*/i, '').replace(/^(delete|remove|cancel|del)\s+/i, '').trim();
+  let query = rawText
+    .replace(/^\/delete(@\w+)?\s*/i, '')
+    .replace(/^(delete|remove|cancel|del)\s+/i, '')
+    .trim();
   if (!query) {
     await sendDeleteMenu(phNow.dateStr, chatId);
     return;
@@ -647,7 +606,10 @@ async function handleDeleteNatural(rawText, phNow, chatId) {
 
   const res = await deleteCalendarEvent({ dateStr, query });
   if (!res.deleted) {
-    await sendTelegramMessage(`❌ Could not find task matching "<b>${escapeHtml(query)}</b>" on ${dateStr}.`, { chatId });
+    await sendTelegramMessage(
+      `❌ Could not find task matching "<b>${escapeHtml(query)}</b>" on ${dateStr}.`,
+      { chatId }
+    );
     return;
   }
   await sendTelegramMessage(`🗑️ <b>Deleted:</b> ${escapeHtml(res.summary)} (${dateStr})`, { chatId });
@@ -679,11 +641,11 @@ export default async function handler(req, res) {
 
     const phNow = getPhNowParts();
 
-    // Handle Voice Notes (Telegram voice command!)
+    // Voice Notes
     if (message.voice) {
       if (!process.env.GEMINI_API_KEY) {
         await sendTelegramMessage(
-          '🎤 Voice commands need a free <code>GEMINI_API_KEY</code> in Vercel env vars. For now, just type naturally like: <code>2pm today clean motor</code>',
+          '🎤 Voice commands need a free <code>GEMINI_API_KEY</code> in Vercel env vars. Meanwhile, type naturally like: <code>sa Friday 7pm dinner</code>',
           { chatId }
         );
         return res.status(200).json({ ok: true, missing: 'GEMINI_API_KEY' });
@@ -711,18 +673,22 @@ export default async function handler(req, res) {
     if (/^\/(start|help)/i.test(text)) {
       await sendTelegramMessage(
         [
-          '🤖 <b>My Daily Scheduler (PH Time)</b>',
-          '',
-          'Just type naturally or send a voice note:',
+          '🤖 <b>MY DAILY SCHEDULER (PH Time)</b>',
+          '━━━━━━━━━━━━━━━━━━',
+          '<b>Type naturally or send a voice note:</b>',
           '• <code>2pm today clean motor</code>',
-          '• <code>bukas 9am dentist</code>',
+          '• <code>sa Friday 7pm dinner</code>',
+          '• <code>Dec 28 2pm haircut</code>',
+          '• <code>in 2 hours drink water</code>',
+          '• <code>every Friday 8am pay bills</code>',
+          '• <code>move gym to 6pm</code>',
           '',
           '<b>Commands:</b>',
           '• <code>/today</code> — Remaining tasks today',
           '• <code>/edit</code> — Reschedule or rename a task',
           '• <code>/delete</code> — 1-click delete tasks',
-          '• <code>/history</code> — Last 7 days completion log & stats',
-          '• <code>/clear</code> — Clear Telegram chat (history stays saved)',
+          '• <code>/history</code> — 7-day log, progress & streaks',
+          '• <code>/clear</code> — Clear chat (history stays safe)',
           '• <code>/next</code> — Next Monthsary / Anniversary',
           '• <code>/sync</code> — Sync fixed routine to Google Calendar',
         ].join('\n'),
@@ -730,7 +696,7 @@ export default async function handler(req, res) {
       );
     } else if (/^\/today/i.test(text)) {
       await sendScheduleForDate(phNow.dateStr, phNow.dayOfWeek, chatId);
-    } else if (/^\/history/i.test(text)) {
+    } else if (/^\/(history|stats)/i.test(text)) {
       await sendHistoryLog(phNow, chatId, 7);
     } else if (/^\/clear/i.test(text)) {
       await clearRecentChat(chatId, message.message_id);
@@ -761,7 +727,6 @@ export default async function handler(req, res) {
         );
       }
     } else if (text.startsWith('/') && !/^\/add\b/i.test(text)) {
-      // Safety guard: never accidentally schedule unknown /commands as tasks
       await sendTelegramMessage('Unknown command. Tap /help to see available commands.', { chatId });
     } else {
       const intent = detectNaturalIntent(text);
@@ -791,18 +756,20 @@ export default async function handler(req, res) {
         }
       } else if (intent.type === 'help') {
         await sendTelegramMessage(
-          'Try:\n• <code>what\'s my schedule today?</code>\n• <code>2pm today clean motor</code>\n• <code>bukas 9am dentist</code>',
+          'Try:\n• <code>what\'s my schedule today?</code>\n• <code>sa Friday 7pm dinner</code>\n• <code>in 2 hours drink water</code>\n• <code>every Friday 8am pay bills</code>',
           { chatId }
         );
       } else {
-        // Natural text scheduling (works with or without /add!)
-        let parsed = parseNaturalTextLocal(text, phNow);
+        let parsed = parseNaturalSchedule(text, phNow);
         if ((!parsed || !parsed.startTime) && process.env.GEMINI_API_KEY) {
           const aiParsed = await parseWithGemini({ text, phNow });
           if (aiParsed) parsed = aiParsed;
         }
         if (!parsed) {
-          await sendTelegramMessage('Example: <code>2pm today clean motor</code> or <code>bukas 9am dentist</code>', { chatId });
+          await sendTelegramMessage(
+            'Example: <code>2pm today clean motor</code> or <code>sa Friday 7pm dinner</code>',
+            { chatId }
+          );
         } else {
           await scheduleParsedTask(parsed, chatId, 'Telegram');
         }

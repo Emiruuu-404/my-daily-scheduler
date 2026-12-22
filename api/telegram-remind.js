@@ -1,12 +1,12 @@
 /**
  * Vercel API Route: /api/telegram-remind
  *
- * Minimal, zero-clutter Telegram reminders (PH Time · UTC+8):
- *  - Only fires when a task reaches its reminder time (1 hour before; 7:30 AM exact for Wake Up)
- *  - Each reminder is a compact card with a single [ ✅ Done ] button
- *  - Tapping [ ✅ Done ] marks ✅ in Google Calendar and deletes the Telegram message!
+ * Organized, zero-clutter Telegram reminders (PH Time · UTC+8):
+ *  - Only fires when a task reaches its reminder window (1 hr before; 7:30 AM exact for Wake Up; exact time for Snoozed pings)
+ *  - Each reminder has [ ✅ Mark Done ] and [ ⏰ Snooze 30m ] buttons (auto-deletes on tap!)
  *  - Monthsary: everyday 9:00 AM reminder 2 days before (9th & 10th) + 11th celebration
  *  - Anniversary (Nov 11): everyday 9:00 AM reminder whole week before (Nov 4–10) + Nov 11 celebration
+ *  - Sunday 8:00 PM PH: Weekly Recap with progress bar + Gym & Supplements consistency!
  */
 import {
   getPhNowParts,
@@ -20,8 +20,14 @@ import {
   isTelegramConfigured,
   escapeHtml,
   buildSingleTaskKeyboard,
+  buildProgressBar,
 } from './_telegram.js';
-import { isGoogleCalendarConfigured, listEventsForDate } from './_googleCalendar.js';
+import {
+  isGoogleCalendarConfigured,
+  listEventsForDate,
+  listEventsInRange,
+} from './_googleCalendar.js';
+import { shiftPhDate } from './_nlp.js';
 
 function isAuthorized(req) {
   const secret = process.env.CRON_SECRET;
@@ -40,13 +46,65 @@ function extractEventStartMinutesPh(event) {
   return { minutes: ph.minutesSinceMidnight, timeStr: ph.timeStr };
 }
 
-function formatMinimalReminder(timeStr, title, leadMins) {
-  const lead = leadMins >= 60 ? 'in 1 hr' : leadMins > 0 ? `in ${leadMins}m` : 'now';
+function formatReminderCard(timeStr, title, leadMins, isSnoozed = false) {
+  const cleanTitle = String(title || '(Untitled)').replace(/^⏰\s*\[Snoozed\]\s*/i, '');
+  const lead = isSnoozed ? 'snoozed reminder' : leadMins >= 60 ? 'in 1 hr' : leadMins > 0 ? `in ${leadMins}m` : 'now';
   return [
-    '🔔 <b>UPCOMING REMINDER</b>',
+    isSnoozed ? '⏰ <b>SNOOZED REMINDER</b>' : '🔔 <b>UPCOMING REMINDER</b>',
     '━━━━━━━━━━━━━━━━━━',
     `⏰ <b>Time:</b> ${formatTime12h(timeStr)} <i>(${lead})</i>`,
-    `📌 <b>Task:</b> ${escapeHtml(title)}`,
+    `📌 <b>Task:</b> ${escapeHtml(cleanTitle)}`,
+  ].join('\n');
+}
+
+async function buildWeeklyRecapText(phNow) {
+  const startDate = shiftPhDate(phNow, -6);
+  const endDate = phNow.dateStr;
+  const events = await listEventsInRange(startDate, endDate);
+
+  const taskEvents = events.filter((ev) => {
+    const priv = ev?.extendedProperties?.private || {};
+    if ((priv.personalSchedulerId || '').startsWith('milestone-')) return false;
+    if (priv.snoozeReminder === 'true') return false;
+    return true;
+  });
+
+  if (taskEvents.length === 0) return null;
+
+  let done = 0;
+  let gymDone = 0;
+  let gymTotal = 0;
+  let suppDone = 0;
+  let suppTotal = 0;
+
+  for (const ev of taskEvents) {
+    const summary = ev.summary || '';
+    const isDone = summary.startsWith('✅');
+    if (isDone) done++;
+
+    const psId = ev?.extendedProperties?.private?.personalSchedulerId || '';
+    if (psId === 'fixed-gym-mtwfs' || /\bgym\b/i.test(summary)) {
+      gymTotal++;
+      if (isDone) gymDone++;
+    }
+    if (psId === 'fixed-supplements' || /\b(creatine|fish oil)\b/i.test(summary)) {
+      suppTotal++;
+      if (isDone) suppDone++;
+    }
+  }
+
+  const pct = Math.round((done / taskEvents.length) * 100);
+  const bar = buildProgressBar(done, taskEvents.length, 10);
+
+  return [
+    '🏆 <b>WEEKLY RECAP (Last 7 Days)</b>',
+    '━━━━━━━━━━━━━━━━━━',
+    `🗓️ <b>Week:</b> ${startDate} → ${endDate}`,
+    `📈 <b>Overall:</b> <code>${bar}</code> <b>${pct}%</b> (${done}/${taskEvents.length} Done)`,
+    ...(gymTotal > 0 ? [`🏋️ <b>Gym:</b> ${gymDone}/${gymTotal} sessions`] : []),
+    ...(suppTotal > 0 ? [`💊 <b>Supplements:</b> ${suppDone}/${suppTotal} days`] : []),
+    '',
+    '<i>Keep pushing next week! Tap /history for details.</i>',
   ].join('\n');
 }
 
@@ -58,9 +116,7 @@ export default async function handler(req, res) {
   }
 
   if (!isTelegramConfigured()) {
-    return res.status(400).json({
-      error: 'Telegram is not configured.',
-    });
+    return res.status(400).json({ error: 'Telegram is not configured.' });
   }
 
   const mode = req.query?.mode || (req.body && req.body.mode) || 'cron';
@@ -80,12 +136,11 @@ export default async function handler(req, res) {
   const sent = [];
 
   try {
-    // Manual test ping from dashboard: sends a clean minimal sample reminder card
     if (mode === 'test' || mode === 'digest') {
       const nextUpcoming =
         fixedToday.find((f) => parseTimeToMinutes(f.startTime) >= phNow.minutesSinceMidnight) ||
         fixedToday[0];
-      const msg = formatMinimalReminder(
+      const msg = formatReminderCard(
         nextUpcoming.startTime,
         nextUpcoming.title,
         nextUpcoming.remindBeforeMinutes
@@ -96,11 +151,10 @@ export default async function handler(req, res) {
       return res.status(200).json({ ok: true, mode, phNow, sent: [nextUpcoming.id] });
     }
 
-    // Automatic 15-minute cron window checks
     const nowMin = phNow.minutesSinceMidnight;
     const inWindow = (targetMin, windowMins = 15) => nowMin >= targetMin && nowMin < targetMin + windowMins;
 
-    // 1. Fixed schedule reminders — ONLY fire at reminder time (1 hr before; 7:30 AM exact for wake-up)
+    // 1. Fixed schedule reminders — ONLY fire at reminder window (1 hr before; 7:30 AM exact for wake-up)
     for (const item of fixedToday) {
       const gcalMatch = calendarEvents.find(
         (ev) => ev?.extendedProperties?.private?.personalSchedulerId === item.id
@@ -113,7 +167,7 @@ export default async function handler(req, res) {
       const triggerMin = startMin - lead;
 
       if (inWindow(triggerMin)) {
-        const msg = formatMinimalReminder(item.startTime, item.title, lead);
+        const msg = formatReminderCard(item.startTime, item.title, lead);
         await sendTelegramMessage(msg, {
           replyMarkup: buildSingleTaskKeyboard(phNow.dateStr, item.id),
         });
@@ -145,22 +199,36 @@ export default async function handler(req, res) {
       sent.push(`milestone_countdown_${milestone.daysBefore}d_${milestone.label}`);
     }
 
-    // 4. Extra Google Calendar events: ONLY fire 1 hour before start
+    // 4. Extra Google Calendar events (1 hr before) + Snoozed reminders (exact startTime)
     const fixedIds = new Set(fixedToday.map((f) => f.id));
     for (const ev of calendarEvents) {
-      const psId = ev?.extendedProperties?.private?.personalSchedulerId;
+      const priv = ev?.extendedProperties?.private || {};
+      const psId = priv.personalSchedulerId;
       if (psId && (fixedIds.has(psId) || psId.startsWith('milestone-'))) continue;
       if (String(ev.summary || '').startsWith('✅')) continue;
 
       const startInfo = extractEventStartMinutesPh(ev);
       if (!startInfo) continue;
-      const triggerMin = startInfo.minutes - 60; // 1 hour before
+
+      const isSnoozed = priv.snoozeReminder === 'true';
+      const lead = isSnoozed ? 0 : 60;
+      const triggerMin = startInfo.minutes - lead;
+
       if (inWindow(triggerMin)) {
-        const msg = formatMinimalReminder(startInfo.timeStr, ev.summary || '(Untitled)', 60);
+        const msg = formatReminderCard(startInfo.timeStr, ev.summary || '(Untitled)', lead, isSnoozed);
         await sendTelegramMessage(msg, {
           replyMarkup: buildSingleTaskKeyboard(phNow.dateStr, `gcal:${String(ev.id).slice(0, 32)}`),
         });
         sent.push(`gcal:${ev.id}`);
+      }
+    }
+
+    // 5. Sunday 8:00 PM PH Weekly Recap
+    if (phNow.dayOfWeek === 0 && inWindow(parseTimeToMinutes('20:00')) && isGoogleCalendarConfigured()) {
+      const recap = await buildWeeklyRecapText(phNow);
+      if (recap) {
+        await sendTelegramMessage(recap);
+        sent.push('weekly_recap');
       }
     }
 

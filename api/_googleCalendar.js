@@ -440,3 +440,30 @@ export async function updateCalendarEvent({ dateStr, query, newStartTime, newDat
     dateStr: newDateStr || dateStr,
   };
 }
+
+/**
+ * Create a 30-minute snooze follow-up event in Google Calendar (tagged snoozeReminder=true)
+ * so the 15-min cron re-pings at exact startTime without needing an external database.
+ */
+export async function scheduleSnoozeFollowUp({ title, snoozeMinutes = 30 }) {
+  if (!isGoogleCalendarConfigured()) {
+    return { scheduled: false, reason: 'not_configured' };
+  }
+  const futureDate = new Date(Date.now() + snoozeMinutes * 60 * 1000);
+  const phFuture = getPhNowParts(futureDate);
+  const cleanTitle = String(title || 'Reminder')
+    .replace(/^🔔\s*UPCOMING REMINDER[\s\S]*?Task:\s*/i, '')
+    .trim();
+
+  await createCalendarEvent({
+    title: `⏰ [Snoozed] ${cleanTitle}`,
+    dateStr: phFuture.dateStr,
+    startTime: phFuture.timeStr,
+    duration: 15,
+    notes: `Snoozed +${snoozeMinutes}m from Telegram`,
+    remindBeforeMinutes: 0,
+    privateTags: { snoozeReminder: 'true' },
+  });
+
+  return { scheduled: true, dateStr: phFuture.dateStr, startTime: phFuture.timeStr };
+}
