@@ -327,23 +327,21 @@ async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
     }
   }
 
-  const fixedRemaining = [];
-  const extraRemaining = [];
-
   for (const f of fixed) {
     const gcalMatch = calendarEvents.find(
       (ev) => ev?.extendedProperties?.private?.personalSchedulerId === f.id
     );
     const isDone = Boolean(gcalMatch && String(gcalMatch.summary || '').startsWith('✅'));
     if (!isDone) {
+      const [h, m] = f.startTime.split(':').map(Number);
       const item = {
         refKey: f.id,
         timeLabel: formatTime12h(f.startTime),
         name: f.title,
         title: `${formatTime12h(f.startTime)} — ${f.title}`,
+        sortMin: h * 60 + m,
         done: false,
       };
-      fixedRemaining.push(item);
       checklistItems.push(item);
     }
   }
@@ -354,20 +352,22 @@ async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
   );
   for (const ev of extra) {
     if (String(ev.summary || '').startsWith('✅')) continue;
-    const dt = ev.start?.dateTime
-      ? formatTime12h(getPhNowParts(new Date(ev.start.dateTime)).timeStr)
-      : 'All day';
+    const phStart = ev.start?.dateTime ? getPhNowParts(new Date(ev.start.dateTime)) : null;
+    const dt = phStart ? formatTime12h(phStart.timeStr) : 'All day';
     const name = ev.summary || '(Untitled)';
     const item = {
       refKey: `gcal:${String(ev.id).slice(0, 32)}`,
       timeLabel: dt,
       name,
       title: `${dt} — ${name}`,
+      sortMin: phStart ? phStart.minutesSinceMidnight : -1,
       done: false,
     };
-    extraRemaining.push(item);
     checklistItems.push(item);
   }
+
+  // Sort all remaining items chronologically by time
+  checklistItems.sort((a, b) => (a.sortMin ?? 9999) - (b.sortMin ?? 9999));
 
   if (checklistItems.length === 0) {
     await sendTelegramMessage(`✨ <b>All tasks completed for ${dateStr}!</b>`, { chatId });
@@ -375,18 +375,10 @@ async function sendScheduleForDate(dateStr, dayOfWeek, chatId) {
     const sections = [
       `📅 <b>SCHEDULE (${dateStr} · PH Time)</b>`,
       '━━━━━━━━━━━━━━━━━━',
+      '',
     ];
-    if (fixedRemaining.length > 0) {
-      sections.push('', '🔁 <b>FIXED ROUTINE</b>');
-      for (const item of fixedRemaining) {
-        sections.push(`• <b>${item.timeLabel}</b> — ${escapeHtml(item.name)}`);
-      }
-    }
-    if (extraRemaining.length > 0) {
-      sections.push('', '📝 <b>EXTRA TASKS</b>');
-      for (const item of extraRemaining) {
-        sections.push(`• <b>${item.timeLabel}</b> — ${escapeHtml(item.name)}`);
-      }
+    for (const item of checklistItems) {
+      sections.push(`• <b>${item.timeLabel}</b> — ${escapeHtml(item.name)}`);
     }
     sections.push('', '👇 <i>Tap a button below to mark Done:</i>');
 
@@ -419,19 +411,40 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
   }
 
   let doneCount = 0;
+  let missedCount = 0;
+  const nowMs = Date.now();
   const byDate = new Map();
 
   for (const ev of taskEvents) {
     const summary = ev.summary || '(Untitled)';
     const isDone = summary.startsWith('✅');
-    if (isDone) doneCount++;
+    const isSkipped = summary.startsWith('⏭️');
 
     const rawStart = ev.start?.dateTime || ev.start?.date || endDate;
+    const rawEnd = ev.end?.dateTime || ev.end?.date || rawStart;
     const phStart = ev.start?.dateTime ? getPhNowParts(new Date(rawStart)) : null;
     const dayKey = phStart ? phStart.dateStr : rawStart.slice(0, 10);
     const timeLabel = phStart ? formatTime12h(phStart.timeStr) : 'All day';
+
+    // Determine if past end time (Missed) vs still ahead (Upcoming)
+    const endMs = ev.end?.dateTime
+      ? new Date(rawEnd).getTime()
+      : new Date(`${dayKey}T23:59:59+08:00`).getTime();
+    const isPast = endMs < nowMs;
+
+    let state = 'upcoming';
+    if (isDone) {
+      state = 'done';
+      doneCount++;
+    } else if (isSkipped) {
+      state = 'skipped';
+    } else if (isPast) {
+      state = 'missed';
+      missedCount++;
+    }
+
     if (!byDate.has(dayKey)) byDate.set(dayKey, []);
-    byDate.get(dayKey).push({ summary, isDone, timeLabel });
+    byDate.get(dayKey).push({ summary, state, timeLabel });
   }
 
   const pct = Math.round((doneCount / taskEvents.length) * 100);
@@ -440,19 +453,27 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
     '📊 <b>7-DAY TASK HISTORY</b>',
     '━━━━━━━━━━━━━━━━━━',
     `🗓️ <b>Range:</b> ${startDate} → ${endDate}`,
-    `📈 <b>Progress:</b> <code>${bar}</code> <b>${pct}%</b> (${doneCount}/${taskEvents.length} Done)`,
+    `📈 <b>Progress:</b> <code>${bar}</code> <b>${pct}%</b> (${doneCount}/${taskEvents.length} Done${missedCount > 0 ? ` · ${missedCount} Missed` : ''})`,
   ];
 
   // Show newest days first (up to 7 days)
   const sortedDates = [...byDate.keys()].sort((a, b) => (a < b ? 1 : -1));
   for (const d of sortedDates) {
     const dayItems = byDate.get(d);
-    const dayDone = dayItems.filter((i) => i.isDone).length;
+    const dayDone = dayItems.filter((i) => i.state === 'done').length;
     lines.push('', `📆 <b>${d}</b> — <i>${dayDone}/${dayItems.length} Done</i>`);
     for (const item of dayItems) {
-      const icon = item.isDone ? '✅' : '⬜';
-      const clean = item.summary.replace(/^✅\s*/, '');
-      lines.push(`  ${icon} <b>${item.timeLabel}</b> — ${escapeHtml(clean)}`);
+      const icon =
+        item.state === 'done'
+          ? '✅'
+          : item.state === 'missed'
+            ? '❌'
+            : item.state === 'skipped'
+              ? '⏭️'
+              : '⏳';
+      const clean = item.summary.replace(/^✅\s*/, '').replace(/^⏭️\s*\[Skipped\]\s*/, '');
+      const suffix = item.state === 'missed' ? ' <i>(Missed)</i>' : '';
+      lines.push(`  ${icon} <b>${item.timeLabel}</b> — ${escapeHtml(clean)}${suffix}`);
     }
   }
 
