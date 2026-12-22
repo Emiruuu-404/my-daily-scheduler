@@ -471,6 +471,8 @@ async function clearRecentChat(chatId, latestMessageId, maxBack = 60) {
     const chunk = ids.slice(i, i + batchSize);
     await Promise.allSettled(chunk.map((id) => deleteTelegramMessage(chatId, id)));
   }
+  // Leave 1 clean anchor message so the chat stays visible at the top of Telegram's chat list
+  await sendTelegramMessage('🧹 <b>Chat cleared</b> · /today · /history', { chatId });
 }
 
 export default async function handler(req, res) {
