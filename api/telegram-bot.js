@@ -290,6 +290,11 @@ function detectNaturalIntent(text) {
     return { type: 'show_schedule', dayOffset: isTomorrow ? 1 : 0 };
   }
 
+  // Clear Telegram chat messages (never touches Google Calendar history!)
+  if (/^(clear|clean)\s*(all|chat|chats|messages|screen)?$/i.test(lower)) {
+    return { type: 'clear' };
+  }
+
   // Asking about history / logs / weekly stats
   if (/\b(history|logs?|stats?|report|completed|natapos)\b/.test(lower)) {
     return { type: 'history' };
@@ -454,6 +459,20 @@ async function sendHistoryLog(phNow, chatId, days = 7) {
   await sendTelegramMessage(lines.join('\n'), { chatId });
 }
 
+async function clearRecentChat(chatId, latestMessageId, maxBack = 60) {
+  const startId = Math.max(1, latestMessageId - maxBack + 1);
+  const ids = [];
+  for (let id = latestMessageId; id >= startId; id--) {
+    ids.push(id);
+  }
+  // Delete in parallel batches of 15 for speed (Telegram only deletes messages < 48h old)
+  const batchSize = 15;
+  for (let i = 0; i < ids.length; i += batchSize) {
+    const chunk = ids.slice(i, i + batchSize);
+    await Promise.allSettled(chunk.map((id) => deleteTelegramMessage(chatId, id)));
+  }
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(200).json({ ok: true, info: 'Telegram Bot Webhook active.' });
@@ -521,6 +540,7 @@ export default async function handler(req, res) {
           '<b>Commands:</b>',
           '• <code>/today</code> — Remaining tasks today',
           '• <code>/history</code> — Last 7 days completion log & stats',
+          '• <code>/clear</code> — Clear Telegram chat (history stays saved)',
           '• <code>/next</code> — Next Monthsary / Anniversary',
           '• <code>/sync</code> — Sync fixed routine to Google Calendar',
         ].join('\n'),
@@ -530,6 +550,8 @@ export default async function handler(req, res) {
       await sendScheduleForDate(phNow.dateStr, phNow.dayOfWeek, chatId);
     } else if (/^\/history/i.test(text)) {
       await sendHistoryLog(phNow, chatId, 7);
+    } else if (/^\/clear/i.test(text)) {
+      await clearRecentChat(chatId, message.message_id);
     } else if (/^\/sync/i.test(text)) {
       if (!isGoogleCalendarConfigured()) {
         await sendTelegramMessage('⚠️ Google Calendar is not configured yet.', { chatId });
@@ -560,6 +582,8 @@ export default async function handler(req, res) {
         await sendScheduleForDate(targetDate, targetDow, chatId);
       } else if (intent.type === 'history') {
         await sendHistoryLog(phNow, chatId, 7);
+      } else if (intent.type === 'clear') {
+        await clearRecentChat(chatId, message.message_id);
       } else if (intent.type === 'next_milestone') {
         const nextMs = getNextMilestone(phNow);
         if (nextMs) {
